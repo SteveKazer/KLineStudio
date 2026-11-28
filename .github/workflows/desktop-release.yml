@@ -1,0 +1,100 @@
+name: Desktop release
+
+on:
+  push:
+    tags:
+      - "desktop-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: win-x86
+            args: --win --ia32
+          - os: windows-latest
+            label: win-x64
+            args: --win --x64
+          - os: windows-latest
+            label: win-arm64
+            args: --win --arm64
+          - os: macos-latest
+            label: mac-x64
+            args: --mac --x64
+          - os: macos-latest
+            label: mac-arm64
+            args: --mac --arm64
+          - os: macos-latest
+            label: mac-universal
+            args: --mac --universal
+          - os: ubuntu-latest
+            label: linux-x64
+            args: --linux --x64
+          - os: ubuntu-latest
+            label: linux-arm64
+            args: --linux --arm64
+          - os: ubuntu-latest
+            label: linux-armv7l
+            args: --linux --armv7l
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install workbench dependencies
+        run: npm ci
+      - name: Build demo with relative asset paths
+        run: npm run build:demo -- --base ./
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+      - name: Package app
+        working-directory: desktop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node prepare.js && npx electron-builder ${{ matrix.args }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.label }}
+          path: |
+            desktop/release/*.exe
+            desktop/release/*.msi
+            desktop/release/*.dmg
+            desktop/release/*.zip
+            desktop/release/*.AppImage
+            desktop/release/*.tar.xz
+            desktop/release/*.deb
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: artifacts
+      - name: Create release with all architecture builds
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: KLine Workbench ${{ github.ref_name }}
+          body: |
+            Desktop builds of the K-line drawing workbench. All binaries are unsigned:
+            on Windows choose "More info → Run anyway"; on macOS right-click → Open.
+            Data comes from the free East Money public quote API; the built-in
+            catalogue is the three A-share indices.
+          files: artifacts/*
+          fail_on_unmatched_files: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

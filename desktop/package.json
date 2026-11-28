@@ -1,0 +1,60 @@
+{
+  "name": "kline-workbench",
+  "version": "1.0.0",
+  "description": "K-line drawing workbench desktop app",
+  "main": "main.js",
+  "author": "SteveKazer",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "prepare:app": "node prepare.js",
+    "dist": "npm run prepare:app && electron-builder",
+    "dist:win": "npm run prepare:app && electron-builder --win",
+    "dist:mac": "npm run prepare:app && electron-builder --mac",
+    "dist:linux": "npm run prepare:app && electron-builder --linux"
+  },
+  "devDependencies": {
+    "electron": "43.8.13",
+    "electron-builder": "26.18.1"
+  },
+  "build": {
+    "appId": "com.stevekazer.klineworkbench",
+    "productName": "KLineWorkbench",
+    "copyright": "Copyright © 2026 SteveKazer",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "app/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        { "target": "nsis", "arch": ["ia32", "x64", "arm64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ]
+    },
+    "mac": {
+      "target": [
+        { "target": "dmg", "arch": ["x64", "arm64", "universal"] }
+      ],
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
+    },
+    "linux": {
+      "category": "Graphics",
+      "target": [
+        { "target": "AppImage", "arch": ["x64", "arm64", "armv7l"] },
+        { "target": "tar.xz", "arch": ["x64", "arm64", "armv7l"] }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}"
+  }
+}

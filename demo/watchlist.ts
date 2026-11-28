@@ -1,18 +1,15 @@
-/** User-created symbol groups. Stored locally and carried in workspace snapshots. */
+/** Favourites are the whole watchlist ("指数组合"); groups remain only for
+ *  reading older workspace snapshots. */
 export type WatchGroup = { id: string; name: string; symbols: string[] };
 export type Watchlist = { groups: WatchGroup[]; favorites?: string[] };
 
 const KEY = "lwcd.watchlist";
 
+/** Codes shipped by the old demo catalogue: never restore them as user picks. */
+const OLD_DEMO_CODES = new Set(["SPY", "AAPL", "MSFT", "NVDA", "BTCUSD", "ETHUSD", "XAUUSD"]);
+
 export function defaultWatchlist(): Watchlist {
-  return {
-    groups: [
-      { id: "g-default", name: "默认分组 / Default", symbols: ["SPY", "AAPL", "MSFT", "NVDA"] },
-      { id: "g-crypto", name: "加密 / Crypto", symbols: ["BTCUSD", "ETHUSD"] },
-      { id: "g-metal", name: "贵金属 / Metals", symbols: ["XAUUSD"] },
-    ],
-    favorites: ["SPY", "BTCUSD", "XAUUSD"],
-  };
+  return { groups: [], favorites: [] };
 }
 
 export function normalizeWatchlist(value: unknown): Watchlist {
@@ -23,12 +20,14 @@ export function normalizeWatchlist(value: unknown): Watchlist {
     .map((g) => ({
       id: g.id,
       name: typeof g.name === "string" && g.name.trim() ? g.name : "Group",
-      symbols: Array.isArray(g.symbols) ? g.symbols.filter((s): s is string => typeof s === "string" && !!s.trim()) : [],
+      symbols: Array.isArray(g.symbols)
+        ? g.symbols.filter((s): s is string => typeof s === "string" && !!s.trim() && !OLD_DEMO_CODES.has(s.toUpperCase()))
+        : [],
     }));
   const favorites = Array.isArray(raw.favorites)
-    ? raw.favorites.filter((s): s is string => typeof s === "string" && !!s.trim())
+    ? raw.favorites.filter((s): s is string => typeof s === "string" && !!s.trim() && !OLD_DEMO_CODES.has(s.toUpperCase()))
     : [];
-  return { groups: groups.length ? groups : defaultWatchlist().groups, favorites };
+  return { groups, favorites };
 }
 
 export function loadWatchlist(): Watchlist {

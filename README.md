@@ -22,8 +22,8 @@ volume-based tools, shapes, text and notes). List: [docs/TOOLS.md](docs/TOOLS.md
 > support/resistance levels, 14 independently configurable indicators (MA/BOLL/
 > EXPMA/SAR on the main chart; VOL/MACD/KDJ/RSI/BIAS/CCI/DMI/OBV/WR/PSY in
 > separate bottom bands) with up to 8 individually periodised MA lines, forward
-> and backward price adjustment with hover explanations, watchlists with groups
-> (click a symbol to load its chart), tool hover/click explanations, complete
+> and backward price adjustment with hover explanations, a single "index
+> watchlist" of starred symbols (click to load its chart), tool hover/click explanations, complete
 > zh/en UI (system language by default), a fullscreen layout, full workspace
 > JSON import/export and WebDAV sync. Any selected drawing can be restyled from
 > the selection bar or its right-click menu (colour, line style, width); channel
@@ -33,22 +33,23 @@ volume-based tools, shapes, text and notes). List: [docs/TOOLS.md](docs/TOOLS.md
 > Import/export, language and the keyboard-shortcut switch sit in the top bar;
 > data source, WebDAV, GitHub and contact live in Settings. The watchlist folds
 > away and reappears when the left edge is hovered; it has a pinned favourites
-> list (star any symbol) and a search box for A-share / Hong Kong / US / futures
-> codes and names, with recent picks and add-to-group.
+> list (star any result) and one aggregated search box — type a code or name
+> once and it queries every market at once; there are no board tabs.
 > Drawing labels (pattern names, stats wording, text placeholders) follow the
-> selected language, and pane headers show the symbol and period instead of a
-> generic pane number. The emoji and image-insert tools are hidden in this
+> selected language, pane headers show the symbol and period instead of a
+> generic pane number, and each chart shows the symbol's full Chinese/English
+> name with a star button in its top-right corner. The emoji and image-insert tools are hidden in this
 > workbench. The workbench lives in `demo/`; the
 > published package API is unchanged. WebDAV requires the server to allow
 > browser CORS.
 >
-> **Data source:** all prices are real. The default provider is East Money's
-> free public quote API (no key; the same source used by open-source clients
-> such as akshare). The search panel has one-click lists for Shanghai,
-> Shenzhen, ChiNext, Hong Kong, US stocks and Chinese futures; name/code search
-> uses East Money suggestions. The smallest bar is **1 minute** (the free
-> endpoint serves the latest session at 1m; 5m and above reach further back),
-> and the price axis always autoscales from the selected symbol's own candles.
+> **Data source:** all prices are real. The only built-in symbols are the three
+> A-share indices (上证指数 / 深证成指 / 创业板指); an aggregated search can
+> resolve any East Money symbol. The default provider is East Money's free
+> public quote API (no key; the same source used by open-source clients such as
+> akshare). The smallest bar is **1 minute** (the free endpoint serves the
+> latest session at 1m; 5m and above reach further back), and the price axis
+> always autoscales from the selected symbol's own candles.
 > There is no built-in demo/sample series any more. In **Settings → Data
 > source** you can switch to `Custom API` and enter an HTTP template such as
 > `https://your-api.com/kline?symbol={symbol}&period={period}&adjust={adjust}`.
@@ -59,7 +60,8 @@ volume-based tools, shapes, text and notes). List: [docs/TOOLS.md](docs/TOOLS.md
 > The last-close price line is off by default; the top-bar **Close line**
 > button turns it on for every pane. The drawing selection bar appears only
 > after you explicitly click a line with the cursor tool, not after placement;
-> a near miss is ignored and clicking outside the chart clears the toolbar.
+> a near miss is ignored, deleting/hiding the line or switching symbol/pane
+> clears the toolbar, and the right-click menu marks **Delete** in red.
 
 > Version 0.2 breaks the 0.1 API: the tool classes of 0.1 are replaced by one
 > `DrawingManager` on a shared drawing core. See [CHANGELOG.md](CHANGELOG.md).

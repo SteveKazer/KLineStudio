@@ -110,6 +110,11 @@ button, input, select { font: inherit; color: inherit; }
 .pane-chart { flex: 1; min-height: 0; position: relative; }
 .chart { position: absolute; inset: 0; }
 .gap-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.chart-meta { position: absolute; z-index: 9; top: 6px; right: 70px; display: flex; align-items: center; gap: 6px; max-width: 55%; }
+.chart-name { padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; background: rgba(15, 15, 15, .78); color: var(--text); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chart-star { width: 26px; height: 24px; border: 1px solid var(--line); border-radius: 4px; background: rgba(15, 15, 15, .78); color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer; }
+.chart-star:hover { background: var(--hover); }
+.chart-star.on { color: #f5c542; }
 .selbar { position: absolute; z-index: 10; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 3px; background: var(--menu); border-radius: 6px; box-shadow: 0 2px 10px rgba(0, 0, 0, .5); }
 .selbar .title { padding: 0 10px; color: var(--muted); white-space: nowrap; }
 .selbar .tool { width: 34px; height: 30px; }
@@ -121,6 +126,9 @@ button, input, select { font: inherit; color: inherit; }
 .fly-item { display: flex; align-items: center; gap: 16px; width: 100%; height: 34px; padding: 0 16px; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; white-space: nowrap; }
 .fly-item:hover { background: var(--hover); }
 .fly-item.active { color: var(--accent); }
+.fly-item.danger { color: #ff4d4f; font-weight: 700; }
+.fly-item.danger:hover { background: rgba(255, 77, 79, .16); }
+.fly-item.danger .hint { color: #ff4d4f; }
 .fly-item .hint { margin-left: auto; font-size: 11px; color: var(--muted); }
 #context-menu { position: fixed; z-index: 40; min-width: 140px; padding: 4px 0; background: var(--menu); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .6); }
 #context-menu .fly-item { height: 30px; }

@@ -989,9 +989,9 @@ function wireStyle(): void {
         patch.channelCount = Math.max(1, Math.min(50, Math.floor(Number($<HTMLInputElement>("style-channels").value) || 2)));
       }
     }
-    applyStyleToDrawings(stylePane.dm, stylePane.dm.selection(), patch);
+    const changed = applyStyleToDrawings(stylePane.dm, stylePane.dm.selection(), patch);
     dialog.close();
-    flash(t(lang, "styleApplied"));
+    flash(t(lang, changed ? "styleApplied" : "styleLocked"));
   };
 }
 

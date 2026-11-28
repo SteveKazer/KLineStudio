@@ -108,6 +108,7 @@ export function normalizeIndicators(value: unknown): IndicatorConfig {
     return g && typeof g === "object" ? (g as Record<string, unknown>) : {};
   };
   const num = (v: unknown, fb: number, min: number, max: number, float = false): number => {
+    if (v == null || v === "") return fb;
     const n = Number(v);
     if (!Number.isFinite(n)) return fb;
     const clamped = Math.max(min, Math.min(max, n));
@@ -219,7 +220,7 @@ function rsi(values: number[], period: number): Nullable {
     loss += Math.max(0, -diff);
   }
   gain /= period; loss /= period;
-  const calc = () => (loss === 0 ? 100 : 100 - 100 / (1 + gain / loss));
+  const calc = () => (gain === 0 && loss === 0 ? 50 : loss === 0 ? 100 : 100 - 100 / (1 + gain / loss));
   for (let i = 0; i < values.length; i++) {
     if (i < period) { out.push(null); continue; }
     if (i > period) {
@@ -332,15 +333,19 @@ function dmi(candles: Candle[], period: number): { pdi: Nullable; mdi: Nullable;
   const pdi: Nullable = [];
   const mdi: Nullable = [];
   const dx: number[] = [];
+  const adxIndex: number[] = [];
   for (let i = 0; i < len; i++) {
-    if (!Number.isFinite(atr[i]) || atr[i] === 0) { pdi.push(null); mdi.push(null); dx.push(0); continue; }
+    if (!Number.isFinite(atr[i]) || atr[i] === 0) { pdi.push(null); mdi.push(null); continue; }
     const p = (wsPlus[i] / atr[i]) * 100;
     const m = (wsMinus[i] / atr[i]) * 100;
     pdi.push(p); mdi.push(m);
     dx.push(p + m === 0 ? 0 : (Math.abs(p - m) / (p + m)) * 100);
+    adxIndex.push(i);
   }
   const adxRaw = wilder(dx, period);
-  return { pdi, mdi, adx: adxRaw.map((v) => Number.isFinite(v) ? v : null) };
+  const adx: Nullable = candles.map(() => null);
+  adxIndex.forEach((index, j) => { adx[index] = Number.isFinite(adxRaw[j]) ? adxRaw[j] : null; });
+  return { pdi, mdi, adx };
 }
 
 function obv(candles: Candle[]): number[] {
@@ -392,7 +397,7 @@ export class IndicatorLayer {
   update(candles: Candle[], config: IndicatorConfig): void {
     this.clear();
     const activeSubs = SUB_INDICATORS.filter((key) => config[key].enabled);
-    if (!activeSubs.length) {
+    if (!activeSubs.length || !candles.length) {
       this.chart.priceScale("right").applyOptions({ scaleMargins: { top: 0.1, bottom: 0.1 } });
     }
     if (!candles.length) return;

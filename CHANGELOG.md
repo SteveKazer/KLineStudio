@@ -33,9 +33,22 @@
   sets channel width, lower edge moves the whole channel); hit tests see every
   line. The demo asks for N when the tool is selected and injects it through
   the standard `setDefaultStyleOverride` hook before placement.
+- Drawing/style workbench: every selected drawing can be restyled (colour, line
+  style, width) from the selection bar or the right-click menu; channel tools
+  (parallel/multi/disjoint/fib) also expose fill, background colour,
+  transparency and, for multi-channel, N. The indicator manager now covers 14
+  indicators with per-indicator parameters and up to eight independently
+  enabled MA lines. Import/export, language and the keyboard-shortcut switch
+  were moved to the top bar.
 
 ### Fixed
 
+- Multi-channel rendering now inherits colour/width/dash from the drawing style
+  instead of hard-coded factory levels, so restyling actually changes the lines.
+- Indicator fixes: flat markets report RSI 50 instead of 100; DMI's ADX starts
+  at the first valid bar instead of being diluted by leading zeroes; an empty
+  data set restores the main price scale; null snapshot parameters fall back to
+  defaults; hidden levels keep their factory colour when restyling.
 - Level, grid and box tools (#40): a mouse press inside them no longer always grabs the drawing.
   These tools hit-tested their whole bounding box as the body, so the chart could not be dragged
   between their lines, the fill switches had no effect on hits, and the box hid the lines of the

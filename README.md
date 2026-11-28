@@ -19,17 +19,23 @@ volume-based tools, shapes, text and notes). List: [docs/TOOLS.md](docs/TOOLS.md
 > with East Money style period buttons (1m/2m/3m/5m/10m/15m/20m/30m, 1h–4h,
 > 1d–5d, 1w–3w, 1mo/2mo/quarter/half/year), a custom period input, multiple
 > symbol panes, inverted K-line view, 1–3 recent gap boxes, automatic
-> support/resistance levels, configurable MA/volume/MACD/KDJ/RSI, forward and
-> backward price adjustment with hover explanations, watchlists with groups
+> support/resistance levels, 14 independently configurable indicators (MA/BOLL/
+> EXPMA/SAR on the main chart; VOL/MACD/KDJ/RSI/BIAS/CCI/DMI/OBV/WR/PSY in
+> separate bottom bands) with up to 8 individually periodised MA lines, forward
+> and backward price adjustment with hover explanations, watchlists with groups
 > (click a symbol to load its chart), tool hover/click explanations, complete
 > zh/en UI (system language by default), a fullscreen layout, full workspace
-> JSON import/export and WebDAV sync. Drawings are kept per symbol; sub-chart
-> indicators never overlap the candles. Three resistance and three support
-> levels are shown by default. Less-used controls live in Settings; the
-> watchlist folds away and reappears when the left edge is hovered. The emoji
-> and image-insert tools are hidden in this workbench. The workbench lives in
-> `demo/`; the published package API is unchanged. WebDAV requires the server
-> to allow browser CORS.
+> JSON import/export and WebDAV sync. Any selected drawing can be restyled from
+> the selection bar or its right-click menu (colour, line style, width); channel
+> tools additionally expose fill, background colour, transparency and channel
+> count. Drawings are kept per symbol; sub-chart indicators never overlap the
+> candles. Three resistance and three support levels are shown by default.
+> Import/export, language and the keyboard-shortcut switch sit in the top bar;
+> data source, WebDAV, GitHub and contact live in Settings. The watchlist folds
+> away and reappears when the left edge is hovered. The emoji and image-insert
+> tools are hidden in this workbench. The workbench lives in `demo/`; the
+> published package API is unchanged. WebDAV requires the server to allow
+> browser CORS.
 >
 > **Data source:** by default the workbench derives demo candles from the
 > bundled CSV. Click **Data source** in the toolbar and enter an HTTP template

@@ -37,7 +37,14 @@ export function sceneMultiChannel(pts: Pt[], selected: boolean, s: DrawingStyle,
   // dy = vertical offset of the offset edge at p0; the ladder splits it into
   // N equal bands (coeff 0..1), each line parallel to the p0-p1 edge.
   const { dy } = parallelChannelAnchors(pts);
-  const levels = multiChannelLevels(s.channelCount ?? 2);
+  // Levels are regenerated from channelCount on every frame; inherit the
+  // drawing style so colour/width/dash edits actually affect the lines.
+  const levels = multiChannelLevels(s.channelCount ?? 2).map((l) => ({
+    ...l,
+    color: s.color ?? l.color,
+    width: s.width ?? l.width,
+    style: s.lineStyle ?? l.style,
+  }));
   const big = (w + h) * 2;
   const at = (coeff: number) => extendSeg({ x: a.x, y: a.y + dy * coeff }, { x: b.x, y: b.y + dy * coeff }, !!s.extendLeft, !!s.extendRight, big);
   const fillO = levelFillOpacity(s);

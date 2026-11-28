@@ -53,13 +53,16 @@ export function effectiveStyle(d: Drawing): EffectiveStyle {
  * (channels, fib, pitchfork, ...) paint each line with its own `LevelDef`,
  * which shadows the top-level colour/width/style — sync those too, otherwise
  * the user's edit would appear to do nothing. */
-export function applyStyleToDrawings(dm: DrawingManager, ids: readonly string[], patch: StylePatch): void {
+export function applyStyleToDrawings(dm: DrawingManager, ids: readonly string[], patch: StylePatch): number {
+  let changed = 0;
   for (const id of ids) {
     const d = dm.get(id);
     if (!d || d.locked) continue;
     const style: DrawingStyle = { ...d.style, ...patch } as DrawingStyle;
     if (style.levels) {
-      style.levels = style.levels.map((l) => ({
+      // Hidden levels keep their factory colour so re-enabling them does not
+      // silently lose the tool's per-level meaning.
+      style.levels = style.levels.map((l) => l.visible === false ? l : ({
         ...l,
         ...(patch.color !== undefined ? { color: patch.color } : {}),
         ...(patch.width !== undefined ? { width: patch.width } : {}),
@@ -67,7 +70,9 @@ export function applyStyleToDrawings(dm: DrawingManager, ids: readonly string[],
       }));
     }
     dm.update({ ...d, style } as Drawing);
+    changed++;
   }
+  return changed;
 }
 
 export function kindOf(d: Drawing): DrawingKind {

@@ -181,6 +181,7 @@ const DICT: Record<Lang, Record<string, string>> = {
     titleStyle: "设置选中线条的样式",
     styleOpen: "样式",
     styleApplied: "线条样式已更新。",
+    styleLocked: "选中的画线已锁定，无法修改样式。",
 
     supportResistance: "支撑压力",
     srOn: "显示支撑压力位",
@@ -386,6 +387,7 @@ const DICT: Record<Lang, Record<string, string>> = {
     titleStyle: "Style the selected drawings",
     styleOpen: "Style",
     styleApplied: "Drawing style updated.",
+    styleLocked: "The selected drawings are locked and cannot be restyled.",
 
     supportResistance: "Support / resistance",
     srOn: "Show support/resistance",

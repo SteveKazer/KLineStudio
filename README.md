@@ -32,8 +32,13 @@ volume-based tools, shapes, text and notes). List: [docs/TOOLS.md](docs/TOOLS.md
 > candles. Three resistance and three support levels are shown by default.
 > Import/export, language and the keyboard-shortcut switch sit in the top bar;
 > data source, WebDAV, GitHub and contact live in Settings. The watchlist folds
-> away and reappears when the left edge is hovered. The emoji and image-insert
-> tools are hidden in this workbench. The workbench lives in `demo/`; the
+> away and reappears when the left edge is hovered; it has a pinned favourites
+> list (star any symbol) and a search box for stocks, futures, spot metals,
+> forex, crypto and arbitrary vendor codes, with recent picks and add-to-group.
+> Drawing labels (pattern names, stats wording, text placeholders) follow the
+> selected language, and pane headers show the symbol and period instead of a
+> generic pane number. The emoji and image-insert tools are hidden in this
+> workbench. The workbench lives in `demo/`; the
 > published package API is unchanged. WebDAV requires the server to allow
 > browser CORS.
 >

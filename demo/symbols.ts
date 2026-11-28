@@ -74,11 +74,17 @@ export function symbolName(code: string, lang: Lang): string {
 }
 
 export function searchSymbols(query: string): SymbolInfo[] {
-  const q = query.trim().toUpperCase();
+  const raw = query.trim();
+  const q = raw.toUpperCase();
   if (!q) return [];
-  return SYMBOL_CATALOG.filter((s) =>
-    s.code.includes(q) || s.zh.includes(query.trim()) || s.en.toUpperCase().includes(q),
+  const found = SYMBOL_CATALOG.filter((s) =>
+    s.code.includes(q) || s.zh.includes(raw) || s.en.toUpperCase().includes(q),
   ).slice(0, 30);
+  // Any code can be charted through a custom data API; keep a free-text entry.
+  if (!found.some((s) => s.code === q)) {
+    found.push({ code: q, zh: raw, en: raw, category: "stock" });
+  }
+  return found;
 }
 
 export function loadRecent(): string[] {
@@ -93,7 +99,11 @@ export function loadRecent(): string[] {
 }
 
 export function saveRecent(codes: readonly string[]): void {
-  localStorage.setItem(KEY, JSON.stringify(codes.slice(0, 12)));
+  try {
+    localStorage.setItem(KEY, JSON.stringify(codes.slice(0, 12)));
+  } catch {
+    // Browsing history is a convenience; never block chart loading.
+  }
 }
 
 export function rememberSymbol(code: string, recent: string[]): string[] {

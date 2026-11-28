@@ -4,6 +4,17 @@
 
 ### Added (fork)
 
+- Workbench symbol search: a catalogue covering stocks, futures, spot metals,
+  forex, crypto and indices, with zh/en names, recent picks, star-to-favourite
+  and add-to-group from the result row. Any free-text code is kept as a result
+  and sent verbatim to the configured data API (`demo/symbols.ts`).
+- Drawing label localisation: the demo supplies a `formatLabel` hook so pattern
+  names (`Left Shoulder` / `Head` / `Right Shoulder`), status words, stats
+  wording and text-tool placeholders follow the UI language on every pane and
+  after a live language switch (`demo/labels.ts`).
+- Pane headers show `symbol · period` (with the pane number in the tooltip)
+  instead of a misleading default pane name.
+
 - Demo chart workbench: East Money style period switcher (24 presets plus
   custom period), multiple symbol panes with an independent active chart,
   inverted K-line (price-scale mirror), 1–3 recent gap boxes, hover/click tool
@@ -40,6 +51,12 @@
   indicators with per-indicator parameters and up to eight independently
   enabled MA lines. Import/export, language and the keyboard-shortcut switch
   were moved to the top bar.
+
+### Search and localisation fixes
+
+- Search panel stays open when starring a result or choosing a group; Escape
+  closes the group picker; the group picker scrolls when many groups exist.
+- Recent-symbol persistence no longer throws when browser storage is blocked.
 
 ### Fixed
 

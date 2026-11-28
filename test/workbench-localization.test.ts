@@ -10,6 +10,10 @@ describe("workbench symbol search", () => {
     expect(searchSymbols("gold").map((s) => s.code)).toContain("GC");
   });
 
+  it("keeps an arbitrary vendor code as a free-text result", () => {
+    expect(searchSymbols("999999")[0].code).toBe("999999");
+  });
+
   it("shows names in the active language", () => {
     expect(symbolName("XAUUSD", "zh")).toBe("现货黄金");
     expect(symbolName("XAUUSD", "en")).toBe("Spot Gold");

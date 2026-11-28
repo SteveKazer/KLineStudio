@@ -116,6 +116,7 @@ let keep = false;
 let channelCount = 2;
 let sidebarCollapsed = false;
 let peekTimer = 0;
+let searchOpen = false;
 
 let note = "";
 let noteTimer = 0;
@@ -659,15 +660,17 @@ function openGroupPicker(anchor: HTMLElement, symbol: string): void {
   picker.append(create);
   const rect = anchor.getBoundingClientRect();
   picker.hidden = false;
-  picker.style.left = `${Math.max(4, Math.min(window.innerWidth - 190, rect.left))}px`;
-  picker.style.top = `${Math.max(4, Math.min(window.innerHeight - 180, rect.bottom + 4))}px`;
+  const width = picker.offsetWidth || 180;
+  const height = picker.offsetHeight || 180;
+  picker.style.left = `${Math.max(4, Math.min(window.innerWidth - width - 4, rect.left))}px`;
+  picker.style.top = `${Math.max(4, Math.min(window.innerHeight - height - 4, rect.bottom + 4))}px`;
 }
 
 function renderSearchResults(): void {
   const box = $("search-results");
   const input = $<HTMLInputElement>("symbol-search");
   const query = input.value.trim();
-  if (document.activeElement !== input || !query && !recentSymbols.length) {
+  if (!searchOpen || (!query && !recentSymbols.length)) {
     box.hidden = true;
     box.replaceChildren();
     return;
@@ -690,7 +693,7 @@ function renderSearchResults(): void {
     add.title = t(lang, "titleAddToWatchlist");
     add.onclick = (e) => { e.stopPropagation(); openGroupPicker(add, code); };
     row.append(add);
-    row.onclick = () => { closeGroupPicker(); selectSymbol(code); box.hidden = true; input.blur(); };
+    row.onclick = () => { closeGroupPicker(); searchOpen = false; selectSymbol(code); box.hidden = true; input.blur(); };
     box.append(row);
   }
   box.hidden = false;
@@ -699,18 +702,31 @@ function renderSearchResults(): void {
 function wireSymbolSearch(): void {
   const input = $<HTMLInputElement>("symbol-search");
   input.placeholder = t(lang, "searchPlaceholder");
-  input.addEventListener("focus", renderSearchResults);
-  input.addEventListener("input", renderSearchResults);
+  input.addEventListener("focus", () => { searchOpen = true; renderSearchResults(); });
+  input.addEventListener("input", () => { searchOpen = true; renderSearchResults(); });
   input.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { input.value = ""; $("search-results").hidden = true; input.blur(); }
+    if (e.key === "Escape") {
+      searchOpen = false;
+      closeGroupPicker();
+      input.value = "";
+      $("search-results").hidden = true;
+      input.blur();
+    }
     if (e.key === "Enter") {
       const first = searchSymbols(input.value)[0];
-      if (first) { input.value = ""; selectSymbol(first.code); $("search-results").hidden = true; input.blur(); }
+      if (first) {
+        searchOpen = false;
+        input.value = "";
+        selectSymbol(first.code);
+        $("search-results").hidden = true;
+        input.blur();
+      }
     }
   });
   document.addEventListener("pointerdown", (e) => {
     const target = e.target as HTMLElement;
     if (!target.closest(".side-search") && !target.closest("#group-picker")) {
+      searchOpen = false;
       $("search-results").hidden = true;
       closeGroupPicker();
     }
@@ -1385,7 +1401,14 @@ function wireShell(): void {
     if (flyout.hidden) return;
     if (!flyout.contains(target) && !openBtn?.contains(target)) closeFlyout();
   });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeFlyout(); hideContextMenu(); } });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    closeFlyout();
+    hideContextMenu();
+    closeGroupPicker();
+    searchOpen = false;
+    $("search-results").hidden = true;
+  });
   railHover();
   wireSymbolSearch();
   wireWebDav();

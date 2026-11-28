@@ -5,6 +5,10 @@
   "main": "main.js",
   "author": "SteveKazer",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SteveKazer/lightweight-charts-drawing.git"
+  },
   "private": true,
   "scripts": {
     "prepare:app": "node prepare.js",

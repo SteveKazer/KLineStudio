@@ -58,9 +58,7 @@ jobs:
         run: npm ci
       - name: Package app
         working-directory: desktop
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node prepare.js && npx electron-builder ${{ matrix.args }}
+        run: node prepare.js && npx electron-builder ${{ matrix.args }} --publish never
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.label }}

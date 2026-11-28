@@ -119,7 +119,8 @@ pointer of a drag and the placement preview are kept inside the pane; default `f
 `setInteractive(false)` also clears the selection and a half-placed drawing), `touchHitTolerance`
 (hit slop in px for touch and pen presses, the whole slop on each side of a stroke: 16 = a 32 px
 band, 22 = the 44 px touch target of the platform guidelines; unset = the mouse slop of 6 px for every
-pointer; the mouse is never widened), `tapMaxDuration` (ms, default 240: a longer touch hold on an
+pointer; the mouse is never widened), `mouseHitTolerance` (hit slop in px for mouse presses, default
+6; set to e.g. 2 so a near miss does not select a line and leave the host's toolbar open), `tapMaxDuration` (ms, default 240: a longer touch hold on an
 unselected drawing does not select it; `Infinity` = no limit), `secondFingerPinch` (default `false`:
 after a second finger cancels a placement, the chart stays held until every finger has lifted; `true`
 = it pans and pinches at once).

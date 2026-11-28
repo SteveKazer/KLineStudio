@@ -18,6 +18,9 @@
   line. `DrawingManager` gained `selectAfterPlacement` (default `true` for
   library compatibility); the demo sets it to `false` and clears the selection
   when a drawing tool is armed. An explicit click still selects the line.
+- A near miss no longer opens the toolbar: `mouseHitTolerance` narrows the
+  mouse hit slop (demo: 2 px); clicking outside the chart clears any stale
+  selection from every pane.
 
 - Workbench symbol search: a catalogue covering stocks, futures, spot metals,
   forex, crypto and indices, with zh/en names, recent picks, star-to-favourite

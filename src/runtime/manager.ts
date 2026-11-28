@@ -12,7 +12,7 @@
  */
 import type { IChartApi, ISeriesApi, ISeriesPrimitive, ISeriesPrimitiveAxisView, IPrimitivePaneRenderer, IPrimitivePaneView, PrimitiveHoveredItem, SeriesAttachedParameter, SeriesType, Time } from "lightweight-charts";
 import type { CanvasRenderingTarget2D } from "fancy-canvas";
-import { HIT_TOLERANCE, type HitResult, type Pt } from "../core/_shared";
+import { HIT_TOLERANCE, withExactHitTolerance, type HitResult, type Pt } from "../core/_shared";
 import type { Coords, OHLC } from "../core/coords";
 import type { LabelFormatter } from "../core/labels";
 import { isVisibleOnInterval, type DataPoint, type Drawing, type DrawingKind, type NewDrawing } from "../core/types";
@@ -84,6 +84,10 @@ export type DrawingManagerOptions = {
    *  touch hits with the mouse slop still wins over one that only the widened slop reaches, so a precise touch
    *  picks the drawing under the finger. Change it later with setTouchHitTolerance(). */
   touchHitTolerance?: number;
+  /** Hit slop in px for mouse presses. Default 6 (the library default). Set a
+   *  smaller value (e.g. 2) for hosts that only show their toolbar on a
+   *  deliberate click; touch / pen still uses `touchHitTolerance`. */
+  mouseHitTolerance?: number;
   /** Touch / pen press on an unselected drawing: the longest press (ms) that still selects it at the lift. A
    *  longer hold selects nothing, so a host's long-press menu does not also select. Default 240 (the
    *  lightweight-charts long tap); Infinity = no limit (0.11.0). */
@@ -628,26 +632,30 @@ export class DrawingManager {
    *  a fill passes through to the chart (TV MOVEPOINT_BACKGROUND).
    *  `touchLike`: a touch / pen pointer, hit with `touchHitTolerance`. */
   private hitTopmost(sp: Pt, touch: boolean, touchLike: boolean): { drawing: Drawing; mode: HitResult; pts: Pt[] } | null {
-    const { w, h } = this.paneSize();
-    // Drawings are clipped to the pane (TV): nothing hits over the axes.
-    if (sp.x < 0 || sp.x > w || sp.y < 0 || sp.y > h) return null;
-    const test = (tolerance?: number) => (d: Drawing): HitResult | null => {
-      if (!this.shown(d)) return null;
-      const pts = screenPoints(this.coords, d, { w, h });
-      return pts ? hitTestKind(d, pts, sp, w, h, this.coords, this.selected.includes(d.id), tolerance) : null;
+    const run = (): { drawing: Drawing; mode: HitResult; pts: Pt[] } | null => {
+      const { w, h } = this.paneSize();
+      // Drawings are clipped to the pane (TV): nothing hits over the axes.
+      if (sp.x < 0 || sp.x > w || sp.y < 0 || sp.y > h) return null;
+      const test = (tolerance?: number) => (d: Drawing): HitResult | null => {
+        if (!this.shown(d)) return null;
+        const pts = screenPoints(this.coords, d, { w, h });
+        return pts ? hitTestKind(d, pts, sp, w, h, this.coords, this.selected.includes(d.id), tolerance) : null;
+      };
+      const wide = touchLike ? this.opts.touchHitTolerance : undefined;
+      let pick: { item: Drawing; hit: HitResult } | null = null;
+      if (wide != null && wide > HIT_TOLERANCE) {
+        // The drawing a mouse would hit stays the pick (the finger is on it); the wide slop then chooses its
+        // handle or body. Only when no stroke is that close does the wide slop reach the drawings around.
+        const exact = pickTopmostHit(this.list, test(), { fills: false });
+        if (exact) pick = { item: exact.item, hit: test(wide)(exact.item) ?? exact.hit };
+      }
+      // Strokes, handles and text of every drawing before any fill (TV).
+      pick ??= pickTopmostHit(this.list, test(wide), { fills: touch });
+      const pts = pick && screenPoints(this.coords, pick.item, { w, h });
+      return pick && pts ? { drawing: pick.item, mode: pick.hit, pts } : null;
     };
-    const wide = touchLike ? this.opts.touchHitTolerance : undefined;
-    let pick: { item: Drawing; hit: HitResult } | null = null;
-    if (wide != null && wide > HIT_TOLERANCE) {
-      // The drawing a mouse would hit stays the pick (the finger is on it); the wide slop then chooses its
-      // handle or body. Only when no stroke is that close does the wide slop reach the drawings around.
-      const exact = pickTopmostHit(this.list, test(), { fills: false });
-      if (exact) pick = { item: exact.item, hit: test(wide)(exact.item) ?? exact.hit };
-    }
-    // Strokes, handles and text of every drawing before any fill (TV).
-    pick ??= pickTopmostHit(this.list, test(wide), { fills: touch });
-    const pts = pick && screenPoints(this.coords, pick.item, { w, h });
-    return pick && pts ? { drawing: pick.item, mode: pick.hit, pts } : null;
+    const narrow = touchLike ? undefined : this.opts.mouseHitTolerance;
+    return narrow != null ? withExactHitTolerance(narrow, run) : run();
   }
 
   private setHover(h: { id: string; anchor: number } | null): void {

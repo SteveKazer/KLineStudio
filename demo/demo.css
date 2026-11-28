@@ -62,6 +62,26 @@ button, input, select { font: inherit; color: inherit; }
 .watch-symbol .del { border: 0; background: none; color: var(--muted); cursor: pointer; visibility: hidden; }
 .watch-symbol:hover .del { visibility: visible; }
 .watch-empty { padding: 8px; color: var(--muted); font-size: 12px; }
+.side-search { position: relative; padding: 6px 8px; border-bottom: 1px solid var(--line); flex: none; }
+.side-search input { width: 100%; height: 28px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--text); font-size: 12px; }
+#search-results { position: absolute; z-index: 30; left: 8px; right: 8px; top: 38px; max-height: 340px; overflow: auto; border: 1px solid var(--line); border-radius: 4px; background: var(--menu); box-shadow: 0 8px 24px rgba(0,0,0,.6); }
+.search-title { padding: 6px 8px 4px; color: var(--muted); font-size: 11px; border-bottom: 1px solid var(--line); }
+.search-row { display: flex; align-items: center; gap: 6px; padding: 5px 8px; cursor: pointer; }
+.search-row:hover { background: var(--hover); }
+.search-row .scode { font-weight: 600; min-width: 58px; }
+.search-row .sname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
+.search-row .scat { color: var(--muted); font-size: 10px; }
+.search-row button { width: 20px; height: 20px; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
+.search-row button:hover { background: var(--hover); color: var(--text); }
+.search-row button.fav { color: #f5a623; }
+#group-picker { position: fixed; z-index: 60; min-width: 170px; padding: 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--menu); box-shadow: 0 10px 30px rgba(0,0,0,.7); }
+.fav-head { color: #f5a623; }
+.fav-star { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 2px; font-size: 13px; }
+.fav-star.on { color: #f5a623; }
+.watch-symbol .fav-star, .search-row .fav-star { visibility: visible; }
+.watch-symbol .sname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; font-weight: 400; }
+.search-row .search-btn { border: 0; background: none; color: var(--muted); cursor: pointer; width: 20px; height: 20px; border-radius: 4px; }
+.search-row .search-btn:hover { background: var(--hover); color: var(--text); }
 #rail { width: 52px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0; border-right: 4px solid #1a1a1a; overflow-y: auto; flex: none; }
 .rail-sep { width: 32px; height: 1px; background: var(--line); margin: 6px 0; flex: none; }
 .tool { position: relative; width: 40px; height: 36px; flex: none; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 4px; background: none; color: var(--text); cursor: pointer; }

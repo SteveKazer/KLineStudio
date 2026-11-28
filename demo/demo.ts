@@ -26,8 +26,15 @@ import {
   defaultIndicators, IndicatorLayer, normalizeIndicators, type IndicatorConfig,
 } from "./indicators";
 import { applyStyleToDrawings, effectiveStyle, isChannelKind, type StylePatch } from "./drawing-style";
+import { makeLabelFormatter } from "./labels";
 import { SupportResistanceLayer } from "./support-resistance";
-import { defaultWatchlist, loadWatchlist, newId, normalizeWatchlist, saveWatchlist, type Watchlist } from "./watchlist";
+import {
+  addToGroup, defaultWatchlist, isFavorite, loadWatchlist, newId, normalizeWatchlist,
+  saveWatchlist, toggleFavorite, type Watchlist,
+} from "./watchlist";
+import {
+  loadRecent, rememberSymbol, searchSymbols, symbolInfo, symbolName, SYMBOL_CATALOG,
+} from "./symbols";
 import {
   downloadSnapshot, loadWebDavConfig, parseSnapshot, saveWebDavConfig,
   webDavGet, webDavPut, type PaneSnapshot, type WorkspaceSnapshot,
@@ -99,6 +106,7 @@ let rawRows: RawCandle[] = [];
 let activePane: Pane | null = null;
 const panes: Pane[] = [];
 let watchlist: Watchlist = defaultWatchlist();
+let recentSymbols: string[] = loadRecent();
 let dataSource: DataSourceConfig = loadDataSource();
 const collapsedGroups = new Set<string>();
 
@@ -272,8 +280,10 @@ function unitOptions(langNow: Lang): Array<[PeriodUnit, string]> {
 }
 
 function allSymbols(): string[] {
-  const out: string[] = [...SYMBOLS];
+  const out: string[] = [...SYMBOL_CATALOG.map((s) => s.code), ...SYMBOLS];
   for (const g of watchlist.groups) for (const s of g.symbols) if (!out.includes(s)) out.push(s);
+  for (const s of recentSymbols) if (!out.includes(s)) out.push(s);
+  for (const p of panes) if (!out.includes(p.state.symbol)) out.push(p.state.symbol);
   return out;
 }
 
@@ -288,7 +298,9 @@ function refreshSymbolOptions(pane: Pane): void {
 }
 
 function refreshPaneHeader(pane: Pane, index: number): void {
-  pane.nameEl.textContent = t(lang, "pane", { n: index + 1 });
+  // Show the actual symbol by default; the pane number stays in the tooltip.
+  pane.nameEl.textContent = `${pane.state.symbol} · ${periodLabel(lang, pane.state.period)}`;
+  pane.nameEl.title = t(lang, "pane", { n: index });
   pane.periodSelect.replaceChildren(
     ...PRESET_PERIODS.map((p) => {
       const o = el("option", "", periodLabel(lang, p));
@@ -492,20 +504,68 @@ function setPaneSymbol(pane: Pane, symbol: string): void {
   refreshSymbolOptions(pane);
   pane.symbolSelect.value = symbol;
   void pane.applyData();
+  refreshPaneHeader(pane, panes.indexOf(pane) + 1);
   refreshCount();
 }
 
 function selectSymbol(symbol: string): void {
+  recentSymbols = rememberSymbol(symbol, recentSymbols);
   if (!panes.length) createPane({ symbol });
   const pane = activePane ?? panes[0];
   setPaneSymbol(pane, symbol);
   setActivePane(pane);
   renderWatchlist();
+  renderSearchResults();
 }
+
+function makeStarButton(symbol: string, cls: string): HTMLButtonElement {
+  const fav = isFavorite(watchlist, symbol);
+  const star = el("button", `${cls} fav-star${fav ? " on" : ""}`, fav ? "★" : "☆");
+  star.title = t(lang, fav ? "titleUnfavorite" : "titleFavorite");
+  star.onclick = (e) => {
+    e.stopPropagation();
+    toggleFavorite(watchlist, symbol);
+    renderWatchlist();
+    renderSearchResults();
+  };
+  return star;
+}
+
+function makeWatchRow(symbol: string, group?: WatchGroupLike): HTMLElement {
+  const row = el("div", `watch-symbol${activePane?.state.symbol === symbol ? " active" : ""}`);
+  row.title = t(lang, "openChart", { symbol });
+  const code = el("span", "code", symbol);
+  const name = el("span", "sname", symbolName(symbol, lang));
+  row.append(code, name, makeStarButton(symbol, "fav-star"));
+  if (group) {
+    const del = el("button", "del", "×");
+    del.title = t(lang, "removeSymbol");
+    del.onclick = (e) => {
+      e.stopPropagation();
+      if (!window.confirm(t(lang, "confirmRemoveSymbol", { symbol }))) return;
+      group.symbols = group.symbols.filter((s) => s !== symbol);
+      saveWatchlist(watchlist);
+      renderWatchlist();
+      refreshAllHeaders();
+    };
+    row.append(del);
+  }
+  row.onclick = () => selectSymbol(symbol);
+  return row;
+}
+
+type WatchGroupLike = { symbols: string[] };
 
 function renderWatchlist(): void {
   const root = $("watchlist");
   root.replaceChildren();
+  const favorites = watchlist.favorites ?? [];
+  if (favorites.length) {
+    const box = el("div", "watch-group fav-head");
+    box.append(el("div", "watch-head", `★ ${t(lang, "favorites")}`));
+    for (const symbol of favorites) box.append(makeWatchRow(symbol));
+    root.append(box);
+  }
   for (const group of watchlist.groups) {
     const box = el("div", "watch-group");
     const head = el("div", "watch-head");
@@ -540,6 +600,7 @@ function renderWatchlist(): void {
       watchlist.groups = watchlist.groups.filter((g) => g.id !== group.id);
       saveWatchlist(watchlist);
       renderWatchlist();
+      refreshAllHeaders();
     };
     head.append(add, rename, remove);
     head.onclick = () => {
@@ -549,25 +610,111 @@ function renderWatchlist(): void {
     box.append(head);
     if (!collapsed) {
       if (!group.symbols.length) box.append(el("div", "watch-empty", t(lang, "watchlistEmpty")));
-      for (const symbol of group.symbols) {
-        const row = el("div", `watch-symbol${activePane?.state.symbol === symbol ? " active" : ""}`);
-        row.append(el("span", "code", symbol));
-        const del = el("button", "del", "×");
-        del.title = t(lang, "removeSymbol");
-        del.onclick = (e) => {
-          e.stopPropagation();
-          if (!window.confirm(t(lang, "confirmRemoveSymbol", { symbol }))) return;
-          group.symbols = group.symbols.filter((s) => s !== symbol);
-          saveWatchlist(watchlist);
-          renderWatchlist();
-        };
-        row.append(del);
-        row.onclick = () => selectSymbol(symbol);
-        box.append(row);
-      }
+      for (const symbol of group.symbols) box.append(makeWatchRow(symbol, group));
     }
     root.append(box);
   }
+}
+
+function categoryName(code: string): string {
+  const category = symbolInfo(code)?.category ?? "stock";
+  const key = `category${category.charAt(0).toUpperCase()}${category.slice(1)}`;
+  return t(lang, key);
+}
+
+function closeGroupPicker(): void {
+  $("group-picker").hidden = true;
+}
+
+function openGroupPicker(anchor: HTMLElement, symbol: string): void {
+  const picker = $("group-picker");
+  picker.replaceChildren(el("div", "search-title", `${t(lang, "chooseGroup")} · ${symbol}`));
+  for (const group of watchlist.groups) {
+    const item = el("button", "fly-item", `${group.name}${group.symbols.includes(symbol) ? " ✓" : ""}`);
+    item.onclick = (e) => {
+      e.stopPropagation();
+      const added = addToGroup(watchlist, group.id, symbol);
+      closeGroupPicker();
+      refreshAllHeaders();
+      renderWatchlist();
+      renderSearchResults();
+      flash(t(lang, added ? "addedToGroup" : "alreadyInGroup", { name: group.name }));
+    };
+    picker.append(item);
+  }
+  const create = el("button", "fly-item", t(lang, "newGroupShort"));
+  create.onclick = (e) => {
+    e.stopPropagation();
+    const name = window.prompt(t(lang, "newGroupPrompt"))?.trim();
+    if (!name) return;
+    const group = { id: newId("g"), name, symbols: [symbol] };
+    watchlist.groups.push(group);
+    saveWatchlist(watchlist);
+    closeGroupPicker();
+    refreshAllHeaders();
+    renderWatchlist();
+    renderSearchResults();
+    flash(t(lang, "addedToGroup", { name }));
+  };
+  picker.append(create);
+  const rect = anchor.getBoundingClientRect();
+  picker.hidden = false;
+  picker.style.left = `${Math.max(4, Math.min(window.innerWidth - 190, rect.left))}px`;
+  picker.style.top = `${Math.max(4, Math.min(window.innerHeight - 180, rect.bottom + 4))}px`;
+}
+
+function renderSearchResults(): void {
+  const box = $("search-results");
+  const input = $<HTMLInputElement>("symbol-search");
+  const query = input.value.trim();
+  if (document.activeElement !== input || !query && !recentSymbols.length) {
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+  box.replaceChildren();
+  const codes = query
+    ? searchSymbols(query).map((s) => s.code)
+    : recentSymbols.filter((s) => !watchlist.groups.some((g) => g.symbols.includes(s)));
+  box.append(el("div", "search-title", t(lang, query ? "searchResults" : "searchRecent")));
+  if (!codes.length) {
+    box.append(el("div", "watch-empty", t(lang, "searchEmpty")));
+  }
+  for (const code of codes) {
+    const row = el("div", "search-row");
+    row.append(el("span", "scode", code), el("span", "sname", symbolName(code, lang)), el("span", "scat", categoryName(code)));
+    row.title = t(lang, "openChart", { symbol: code });
+    const star = makeStarButton(code, "search-btn");
+    row.append(star);
+    const add = el("button", "search-btn", "+");
+    add.title = t(lang, "titleAddToWatchlist");
+    add.onclick = (e) => { e.stopPropagation(); openGroupPicker(add, code); };
+    row.append(add);
+    row.onclick = () => { closeGroupPicker(); selectSymbol(code); box.hidden = true; input.blur(); };
+    box.append(row);
+  }
+  box.hidden = false;
+}
+
+function wireSymbolSearch(): void {
+  const input = $<HTMLInputElement>("symbol-search");
+  input.placeholder = t(lang, "searchPlaceholder");
+  input.addEventListener("focus", renderSearchResults);
+  input.addEventListener("input", renderSearchResults);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { input.value = ""; $("search-results").hidden = true; input.blur(); }
+    if (e.key === "Enter") {
+      const first = searchSymbols(input.value)[0];
+      if (first) { input.value = ""; selectSymbol(first.code); $("search-results").hidden = true; input.blur(); }
+    }
+  });
+  document.addEventListener("pointerdown", (e) => {
+    const target = e.target as HTMLElement;
+    if (!target.closest(".side-search") && !target.closest("#group-picker")) {
+      $("search-results").hidden = true;
+      closeGroupPicker();
+    }
+  });
 }
 
 function createPane(initial?: Partial<PaneSnapshot>): Pane {
@@ -607,7 +754,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   $("workspace").append(root);
 
   const state: PaneState = {
-    symbol: allSymbols().includes(initial?.symbol ?? "") ? initial!.symbol! : "SPY",
+    symbol: typeof initial?.symbol === "string" && initial.symbol.trim() ? initial.symbol.trim().toUpperCase() : "SPY",
     period: periodFromId(initial?.period?.id ?? "1d"),
     invert: initial?.invert ?? panes[0]?.state.invert ?? false,
     gapsOn: initial?.gapsOn ?? $<HTMLInputElement>("gaps-on").checked,
@@ -641,6 +788,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   const keyboardOff = new URLSearchParams(location.search).get("keyboard") === "off";
   const dm = new DrawingManager(chart, series, { magnet: magnetOn ? magnetMode : "off", keyboard: !keyboardOff, touchHitTolerance: 16 });
   dm.setStayInDrawingMode(keep);
+  dm.setFormatLabel(makeLabelFormatter(lang));
   const gapOverlay = new GapOverlay(gapLayer, chart, series);
   const indicatorLayer = new IndicatorLayer(chart);
   const srLayer = new SupportResistanceLayer(series);
@@ -878,8 +1026,13 @@ function applyLanguage(): void {
     const node = $(id);
     node.dataset.tip = node.title || node.textContent || "";
   }
-  for (const p of panes) p.applySR();
+  for (const p of panes) {
+    p.dm.setFormatLabel(makeLabelFormatter(lang));
+    p.applySR();
+  }
+  $<HTMLInputElement>("symbol-search").placeholder = t(lang, "searchPlaceholder");
   refreshAllHeaders();
+  renderSearchResults();
   buildRail();
   refreshRail();
   refreshHint();
@@ -1234,6 +1387,7 @@ function wireShell(): void {
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeFlyout(); hideContextMenu(); } });
   railHover();
+  wireSymbolSearch();
   wireWebDav();
   wireIndicators();
   wireStyle();
@@ -1289,7 +1443,15 @@ async function main(): Promise<void> {
   wireShell();
   createPane();
   applyLanguage();
-  Object.assign(window, { __wb: { panes, getWatchlist: () => watchlist, getDataSource: () => dataSource } });
+  Object.assign(window, {
+    __wb: {
+      panes,
+      getWatchlist: () => watchlist,
+      getDataSource: () => dataSource,
+      getRecent: () => recentSymbols,
+      getLabelFormatter: () => makeLabelFormatter(lang),
+    },
+  });
 }
 
 void main();

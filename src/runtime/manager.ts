@@ -54,6 +54,9 @@ export type DrawingManagerOptions = {
   timeInfo?: () => { timeZone: string; intraday: boolean };
   /** Keep the tool armed after a placement (TV "Keep drawing"). */
   stayInDrawingMode?: boolean;
+  /** Select a drawing right after it is placed (TV default). Hosts that only
+   *  show their selection toolbar on an explicit click can turn this off. */
+  selectAfterPlacement?: boolean;
   /** Window key handling: Escape cascade, Delete / Backspace removal. Default true. false: no key listener is added;
    *  Shift / Ctrl / Cmd of a pointer gesture are still read from the pointer events. */
   keyboard?: boolean;
@@ -374,7 +377,7 @@ export class DrawingManager {
       image: { name: img.name, ...imageInitialSize(img.width, img.height, w, h) },
       style: { ...style, transparency: img.transparency ?? style.transparency },
     } as NewDrawing);
-    this.select([id]);
+    if (this.opts.selectAfterPlacement !== false) this.select([id]);
     return id;
   }
 
@@ -1017,7 +1020,7 @@ export class DrawingManager {
    *  their editor. */
   private placeNew(nd: NewDrawing, textAt: Pt | null): void {
     const id = this.add(nd);
-    if (!this.opts.stayInDrawingMode) this.select([id]);
+    if (!this.opts.stayInDrawingMode && this.opts.selectAfterPlacement !== false) this.select([id]);
     const d = this.get(id);
     if (d && textAt) this.emit("textEdit", d, textAt);
     this.afterPlacement();

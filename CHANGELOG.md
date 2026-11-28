@@ -9,6 +9,15 @@
   inverted K-line (price-scale mirror), 1–3 recent gap boxes, hover/click tool
   explanations, zh/en UI with system-language default, workspace JSON
   import/export and WebDAV sync. `tsconfig.demo.json` type-checks the demo.
+- Workbench pro features: watchlist groups (create/rename/delete groups and
+  symbols; clicking a symbol loads its chart into the active pane), configurable
+  MA/VOL/MACD/KDJ/RSI with editable periods, automatic support/resistance price
+  lines, none/forward/backward price adjustment with hover explanations,
+  fullscreen button, and API-template data source (`demo/provider.ts`).
+  Workspace snapshots are version 2 and carry watchlists and data-source config
+  (version 1 snapshots still import). All controls, titles, tool names, group
+  names and hints follow the system language; emoji and image insertion were
+  removed from the workbench toolbar.
 - `multi-channel` tool: N equal-width channels drawn as N+1 parallel lines
   (`style.channelCount`, default 2 → three lines). Reuses the parallel channel's
   3-click placement and 6 drag anchors (endpoints set direction, middle handle

@@ -1,25 +1,29 @@
 /*
  * Demo workbench for DrawingManager.
  *
- * Adds an East Money style chart terminal on top of the fork: period switcher
- * (including custom periods), multiple symbol panes, inverted K-line view,
- * recent gap boxes, local JSON import/export, WebDAV sync and zh/en UI.
+ * East Money style chart terminal: full period list and custom periods,
+ * multiple symbol panes, inverted K-line view, gaps, support/resistance,
+ * configurable indicators, price adjustment, watchlists with groups, local
+ * JSON import/export, WebDAV sync and complete zh/en UI.
  *
  * `window.dm` / `window.chart` / `window.series` always point at the active
- * pane; `window.lwcd` is the library module. `window.autoText` can answer the
- * text editor request without showing the editor, for scripted checks.
+ * pane; `window.lwcd` is the library module.
  */
 import { CandlestickSeries, createChart, type IChartApi, type ISeriesApi } from "lightweight-charts";
 import * as lwcd from "../src";
-import { cacheImage, decodeImage, DrawingManager, isAnchorable, VERSION, type Drawing, type DrawingKind, type MagnetMode, type NewDrawing } from "../src";
+import { DrawingManager, isAnchorable, VERSION, type Drawing, type DrawingKind, type MagnetMode, type NewDrawing } from "../src";
 import { ICONS } from "./icons";
-import { TOOL_COUNT, TOOL_GROUPS, type ToolEntry } from "./tool-groups";
+import { TOOL_GROUPS, type ToolEntry } from "./tool-groups";
 import {
-  customPeriod, makeCandles, parseRawCsv, periodFromId, PRESET_PERIODS, SYMBOLS,
-  type Candle, type PeriodSpec, type PeriodUnit, type RawCandle,
+  ADJUST_MODES, customPeriod, parseRawCsv, periodFromId, PRESET_PERIODS, SYMBOLS,
+  type AdjustMode, type Candle, type PeriodSpec, type PeriodUnit, type RawCandle,
 } from "./data";
-import { groupName, placementText, systemLang, t, type Lang } from "./i18n";
+import { groupName, placementText, sectionName, systemLang, t, toolName, type Lang } from "./i18n";
 import { GapOverlay } from "./gaps";
+import { loadCandles, loadDataSource, saveDataSource, type DataSourceConfig } from "./provider";
+import { defaultIndicators, IndicatorLayer, normalizeIndicators, type IndicatorConfig } from "./indicators";
+import { SupportResistanceLayer } from "./support-resistance";
+import { defaultWatchlist, loadWatchlist, newId, normalizeWatchlist, saveWatchlist, type Watchlist } from "./watchlist";
 import {
   downloadSnapshot, loadWebDavConfig, parseSnapshot, saveWebDavConfig,
   webDavGet, webDavPut, type PaneSnapshot, type WorkspaceSnapshot,
@@ -39,6 +43,10 @@ type PaneState = {
   invert: boolean;
   gapsOn: boolean;
   gapCount: number;
+  adjust: AdjustMode;
+  indicators: IndicatorConfig;
+  srOn: boolean;
+  srCount: number;
 };
 
 type Pane = {
@@ -49,6 +57,8 @@ type Pane = {
   series: ISeriesApi<"Candlestick">;
   dm: DrawingManager;
   gapOverlay: GapOverlay;
+  indicatorLayer: IndicatorLayer;
+  srLayer: SupportResistanceLayer;
   state: PaneState;
   candles: Candle[];
   symbolSelect: HTMLSelectElement;
@@ -60,23 +70,31 @@ type Pane = {
   nameEl: HTMLElement;
   selbar: HTMLElement;
   editor: HTMLTextAreaElement;
-  applyData: () => void;
+  applyData: () => Promise<void>;
   applyInvert: () => void;
   applyGaps: () => void;
+  applyIndicators: () => void;
+  applySR: () => void;
   snapshot: () => PaneSnapshot;
 };
 
 const TOOLS = new Map<string, ToolEntry & { group: string }>();
-for (const g of TOOL_GROUPS) for (const s of g.sections) for (const t0 of s.tools) TOOLS.set(t0.kind, { ...t0, group: g.title });
-TOOLS.set("font-icon", { kind: "font-icon", title: "Emoji", placement: "1 click", group: "emoji" });
-
-const EMOJIS = ["🚀", "📈", "📉", "💰", "💵", "🔥", "⚡", "🎯", "✅", "❌", "⚠️", "⭐", "🔔", "⏰", "💡", "📌",
-  "🐂", "🐻", "🐳", "🦄", "👍", "👎", "👀", "💎", "😀", "😎", "🤔", "😱", "🤯", "🥳", "😭", "🙏"];
+for (const g of TOOL_GROUPS) {
+  for (const s of g.sections) {
+    for (const tool of s.tools) {
+      if (tool.kind === "image") continue; // Image insertion is hidden in this workbench.
+      TOOLS.set(tool.kind, { ...tool, group: g.title });
+    }
+  }
+}
 
 let lang: Lang = systemLang();
 let rawRows: RawCandle[] = [];
 let activePane: Pane | null = null;
 const panes: Pane[] = [];
+let watchlist: Watchlist = defaultWatchlist();
+let dataSource: DataSourceConfig = loadDataSource();
+const collapsedGroups = new Set<string>();
 
 let magnetMode: Exclude<MagnetMode, "off"> = "weak";
 let magnetOn = false;
@@ -95,8 +113,6 @@ const contextMenu = $("context-menu");
 const tooltip = $("tooltip");
 let openBtn: HTMLElement | null = null;
 
-const autoText = (): string | undefined => (window as unknown as { autoText?: string }).autoText;
-
 function flash(text: string): void {
   note = text;
   clearTimeout(noteTimer);
@@ -111,7 +127,7 @@ function refreshHint(): void {
   const kind = dm?.tool();
   const entry = kind ? TOOLS.get(kind) : undefined;
   if (dm && entry) {
-    hint.innerHTML = t(lang, "toolHint", { title: entry.title, placement: placementText(lang, entry.placement) });
+    hint.innerHTML = t(lang, "toolHint", { title: toolName(lang, entry.title), placement: placementText(lang, entry.placement) });
   } else if (dm?.selection().length) {
     hint.innerHTML = t(lang, "selectionHint");
   } else {
@@ -120,8 +136,18 @@ function refreshHint(): void {
 }
 
 function refreshCount(): void {
-  const n = activePane?.dm.drawings().length ?? 0;
-  $("count").textContent = t(lang, "count", { n, total: TOOL_COUNT });
+  $("count").textContent = t(lang, "count", { n: activePane?.dm.drawings().length ?? 0, total: TOOLS.size });
+}
+
+function adjustName(mode: AdjustMode): string {
+  return t(lang, `adjust${mode.charAt(0).toUpperCase()}${mode.slice(1)}`);
+}
+
+function refreshAdjustHint(): void {
+  const select = $<HTMLSelectElement>("adjust-select");
+  select.value = activePane?.state.adjust ?? "none";
+  select.dataset.tip = t(lang, `adjust${select.value.charAt(0).toUpperCase()}${select.value.slice(1)}Tip`);
+  $("hint-extra").textContent = t(lang, "adjustHint", { name: adjustName(select.value as AdjustMode) });
 }
 
 function showTooltip(target: HTMLElement, text: string): void {
@@ -135,9 +161,7 @@ function showTooltip(target: HTMLElement, text: string): void {
   tooltip.style.top = `${Math.max(8, Math.min(r.top, window.innerHeight - h - 8))}px`;
 }
 
-function hideTooltip(): void {
-  tooltip.hidden = true;
-}
+function hideTooltip(): void { tooltip.hidden = true; }
 
 function closeFlyout(): void {
   flyout.hidden = true;
@@ -170,9 +194,7 @@ function flyItem(labelText: string, hintText: string, tip: string, onClick: () =
   return b;
 }
 
-function hideContextMenu(): void {
-  contextMenu.hidden = true;
-}
+function hideContextMenu(): void { contextMenu.hidden = true; }
 
 function openContextMenu(x: number, y: number, pane: Pane): void {
   contextMenu.hidden = true;
@@ -189,11 +211,7 @@ function openContextMenu(x: number, y: number, pane: Pane): void {
         if (!d || d.locked) continue;
         const { id: _id, ...rest } = d as Drawing;
         const points = (rest as unknown as { points: Array<Record<string, unknown>> }).points;
-        const copy = {
-          ...rest,
-          points: points.map((p) => ({ ...p, time: Number(p.time) + step * 5 })),
-        } as NewDrawing;
-        pane.dm.add(copy);
+        pane.dm.add({ ...rest, points: points.map((p) => ({ ...p, time: Number(p.time) + step * 5 })) } as NewDrawing);
       }
       hideContextMenu();
     }));
@@ -211,7 +229,7 @@ function openContextMenu(x: number, y: number, pane: Pane): void {
 }
 
 function setActivePane(pane: Pane): void {
-  if (activePane === pane) return;
+  if (activePane === pane) { refreshAdjustHint(); return; }
   activePane?.root.classList.remove("active");
   activePane = pane;
   pane.root.classList.add("active");
@@ -220,16 +238,52 @@ function setActivePane(pane: Pane): void {
   refreshRail();
   refreshHint();
   refreshCount();
+  refreshAdjustHint();
+  renderWatchlist();
+}
+
+function periodLabel(langNow: Lang, p: PeriodSpec): string {
+  if (langNow === "zh") return p.label;
+  if (p.id === "quarter") return "Quarter";
+  if (p.id === "half") return "Half-year";
+  if (p.id === "year") return "Year";
+  const unit = p.unit === "m" ? "m" : p.unit === "h" ? "h" : p.unit === "d" ? "D" : p.unit === "w" ? "W" : "M";
+  return `${p.count}${unit}`;
 }
 
 function unitOptions(langNow: Lang): Array<[PeriodUnit, string]> {
-  return langNow === "zh"
-    ? [["m", "分"], ["h", "小时"], ["d", "日"], ["w", "周"], ["mo", "月"]]
-    : [["m", "min"], ["h", "hour"], ["d", "day"], ["w", "week"], ["mo", "month"]];
+  return [
+    ["m", t(langNow, "unitM")], ["h", t(langNow, "unitH")], ["d", t(langNow, "unitD")],
+    ["w", t(langNow, "unitW")], ["mo", t(langNow, "unitMo")],
+  ];
+}
+
+function allSymbols(): string[] {
+  const out: string[] = [...SYMBOLS];
+  for (const g of watchlist.groups) for (const s of g.symbols) if (!out.includes(s)) out.push(s);
+  return out;
+}
+
+function refreshSymbolOptions(pane: Pane): void {
+  const current = pane.symbolSelect.value;
+  pane.symbolSelect.replaceChildren(...allSymbols().map((s) => {
+    const o = el("option", "", s);
+    o.value = s;
+    return o;
+  }));
+  pane.symbolSelect.value = current || pane.state.symbol;
 }
 
 function refreshPaneHeader(pane: Pane, index: number): void {
   pane.nameEl.textContent = t(lang, "pane", { n: index + 1 });
+  pane.periodSelect.replaceChildren(
+    ...PRESET_PERIODS.map((p) => {
+      const o = el("option", "", periodLabel(lang, p));
+      o.value = p.id;
+      return o;
+    }),
+    Object.assign(el("option", "", t(lang, "custom")), { value: "custom" }),
+  );
   const preset = PRESET_PERIODS.some((p) => p.id === pane.state.period.id);
   pane.periodSelect.value = preset ? pane.state.period.id : "custom";
   pane.customWrap.classList.toggle("show", !preset);
@@ -241,6 +295,7 @@ function refreshPaneHeader(pane: Pane, index: number): void {
   }));
   pane.customUnit.value = pane.state.period.unit;
   pane.applyBtn.textContent = t(lang, "apply");
+  refreshSymbolOptions(pane);
 }
 
 function refreshAllHeaders(): void {
@@ -264,11 +319,10 @@ function buildRail(): void {
 
   const arm = (kind: string): void => {
     closeFlyout();
-    if (kind === "image") { $<HTMLInputElement>("imageFile").click(); return; }
     if (!activePane) return;
     activePane.dm.setTool(kind as DrawingKind);
     const entry = TOOLS.get(kind);
-    if (entry) flash(`${entry.title} · ${placementText(lang, entry.placement)} · ${t(lang, "clickHint")}`);
+    if (entry) flash(`${toolName(lang, entry.title)} · ${placementText(lang, entry.placement)} · ${t(lang, "clickHint")}`);
   };
 
   cursorBtn = railBtn(ICONS.cursor, t(lang, "cursor"), `${t(lang, "cursor")} · ${t(lang, "clickHint")}`);
@@ -280,33 +334,23 @@ function buildRail(): void {
     groupBtns.set(g.title, b);
     b.onclick = () => openFlyout(b, (f) => {
       for (const s of g.sections) {
-        f.append(el("div", "fly-head", s.header ?? titleText));
-        for (const tool of s.tools) {
-          const tip = `${tool.title} · ${placementText(lang, tool.placement)} · ${t(lang, "clickHint")}`;
-          f.append(flyItem(tool.title, placementText(lang, tool.placement), tip, () => arm(tool.kind), activePane?.dm.tool() === tool.kind));
+        const tools = s.tools.filter((tool) => tool.kind !== "image");
+        if (!tools.length) continue;
+        f.append(el("div", "fly-head", lang === "zh" ? sectionName(lang, s.header ?? g.title) : s.header ?? titleText));
+        for (const tool of tools) {
+          const name = toolName(lang, tool.title);
+          const tip = `${name} · ${placementText(lang, tool.placement)} · ${t(lang, "clickHint")}`;
+          f.append(flyItem(name, placementText(lang, tool.placement), tip, () => arm(tool.kind), activePane?.dm.tool() === tool.kind));
         }
       }
     });
   }
-
-  const emojiBtn = railBtn(ICONS.emoji, t(lang, "emojis"), t(lang, "emojis"), true);
-  groupBtns.set("emoji", emojiBtn);
-  emojiBtn.onclick = () => openFlyout(emojiBtn, (f) => {
-    f.append(el("div", "fly-head", t(lang, "emojis")));
-    const grid = el("div", "emoji-grid");
-    for (const e of EMOJIS) {
-      const b = el("button", "", e);
-      b.onclick = () => { closeFlyout(); activePane?.dm.setTool("font-icon" as DrawingKind, { glyph: e }); };
-      grid.append(b);
-    }
-    f.append(grid);
-  });
   sep();
 
   magnetBtn = railBtn(ICONS.magnet, t(lang, "magnet"), t(lang, "magnet"), true);
   const refreshMagnet = () => {
     magnetBtn.classList.toggle("active", magnetOn);
-    const text = `${t(lang, "magnet")}: ${magnetOn ? (magnetMode === "weak" ? t(lang, "weakMagnet") : t(lang, "strongMagnet")) : "off"}`;
+    const text = `${t(lang, "magnet")}: ${magnetOn ? (magnetMode === "weak" ? t(lang, "weakMagnet") : t(lang, "strongMagnet")) : t(lang, "magnetOff")}`;
     magnetBtn.title = text;
     magnetBtn.dataset.tip = text;
   };
@@ -321,6 +365,7 @@ function buildRail(): void {
         f.append(el("div", "fly-head", t(lang, "magnet")));
         f.append(flyItem(t(lang, "weakMagnet"), "OHLC", t(lang, "weakMagnet"), () => { magnetMode = "weak"; setMagnet(true); }, magnetOn && magnetMode === "weak"));
         f.append(flyItem(t(lang, "strongMagnet"), "OHLC", t(lang, "strongMagnet"), () => { magnetMode = "strong"; setMagnet(true); }, magnetOn && magnetMode === "strong"));
+        f.append(flyItem(t(lang, "magnetOff"), "", t(lang, "magnetOff"), () => setMagnet(false), !magnetOn));
       });
       return;
     }
@@ -372,7 +417,7 @@ function refreshRail(): void {
   const group = kind ? TOOLS.get(kind)?.group : undefined;
   for (const [title, b] of groupBtns) {
     b.classList.toggle("active", title === group);
-    if (title === group && kind) b.title = `${groupName(lang, title)}: ${TOOLS.get(kind)?.title ?? kind}`;
+    if (title === group && kind) b.title = `${groupName(lang, title)}: ${toolName(lang, TOOLS.get(kind)?.title ?? kind)}`;
   }
   refreshEye();
 }
@@ -393,7 +438,7 @@ function refreshSelbar(pane: Pane): void {
   if (!ds.length) return;
   selbar.replaceChildren();
   const one = ds.length === 1 ? ds[0] : undefined;
-  selbar.append(el("span", "title", one ? TOOLS.get(one.kind)?.title ?? one.kind : `${ds.length} drawings`));
+  selbar.append(el("span", "title", one ? toolName(lang, TOOLS.get(one.kind)?.title ?? one.kind) : `${ds.length} drawings`));
   if (one && isAnchorable(one.kind)) {
     const a = el("button", `tool${one.anchored ? " active" : ""}`, ICONS.anchor);
     a.title = one.anchored ? t(lang, "anchored") : t(lang, "anchor");
@@ -410,25 +455,91 @@ function refreshSelbar(pane: Pane): void {
   selbar.append(del);
 }
 
+function selectSymbol(symbol: string): void {
+  if (!panes.length) createPane();
+  const pane = activePane ?? panes[0];
+  pane.state.symbol = symbol;
+  refreshSymbolOptions(pane);
+  pane.symbolSelect.value = symbol;
+  void pane.applyData();
+  setActivePane(pane);
+  renderWatchlist();
+}
+
+function renderWatchlist(): void {
+  const root = $("watchlist");
+  root.replaceChildren();
+  for (const group of watchlist.groups) {
+    const box = el("div", "watch-group");
+    const head = el("div", "watch-head");
+    const collapsed = collapsedGroups.has(group.id);
+    head.append(el("span", "caret", collapsed ? "▶" : "▼"), el("span", "gname", group.name));
+    const add = el("button", "gbtn", "+");
+    add.title = t(lang, "addSymbol");
+    add.onclick = (e) => {
+      e.stopPropagation();
+      const symbol = window.prompt(t(lang, "symbolPrompt"))?.trim().toUpperCase();
+      if (!symbol) return;
+      if (!group.symbols.includes(symbol)) group.symbols.push(symbol);
+      saveWatchlist(watchlist);
+      refreshAllHeaders();
+      renderWatchlist();
+    };
+    const rename = el("button", "gbtn", "✎");
+    rename.title = t(lang, "renameGroup");
+    rename.onclick = (e) => {
+      e.stopPropagation();
+      const name = window.prompt(t(lang, "renameGroupPrompt"), group.name)?.trim();
+      if (!name) return;
+      group.name = name;
+      saveWatchlist(watchlist);
+      renderWatchlist();
+    };
+    const remove = el("button", "gbtn", "×");
+    remove.title = t(lang, "removeGroup");
+    remove.onclick = (e) => {
+      e.stopPropagation();
+      if (!window.confirm(t(lang, "confirmRemoveGroup", { name: group.name }))) return;
+      watchlist.groups = watchlist.groups.filter((g) => g.id !== group.id);
+      saveWatchlist(watchlist);
+      renderWatchlist();
+    };
+    head.append(add, rename, remove);
+    head.onclick = () => {
+      if (collapsed) collapsedGroups.delete(group.id); else collapsedGroups.add(group.id);
+      renderWatchlist();
+    };
+    box.append(head);
+    if (!collapsed) {
+      if (!group.symbols.length) box.append(el("div", "watch-empty", t(lang, "watchlistEmpty")));
+      for (const symbol of group.symbols) {
+        const row = el("div", `watch-symbol${activePane?.state.symbol === symbol ? " active" : ""}`);
+        row.append(el("span", "code", symbol));
+        const del = el("button", "del", "×");
+        del.title = t(lang, "removeSymbol");
+        del.onclick = (e) => {
+          e.stopPropagation();
+          if (!window.confirm(t(lang, "confirmRemoveSymbol", { symbol }))) return;
+          group.symbols = group.symbols.filter((s) => s !== symbol);
+          saveWatchlist(watchlist);
+          renderWatchlist();
+        };
+        row.append(del);
+        row.onclick = () => selectSymbol(symbol);
+        box.append(row);
+      }
+    }
+    root.append(box);
+  }
+}
+
 function createPane(initial?: Partial<PaneSnapshot>): Pane {
   const root = el("div", "pane");
   const header = el("div", "pane-header");
   const symbolSelect = el("select", "symbol-select");
-  for (const s of SYMBOLS) {
-    const o = el("option", "", s);
-    o.value = s;
-    symbolSelect.append(o);
-  }
+  symbolSelect.title = t(lang, "symbol");
   const periodSelect = el("select", "period-select");
-  for (const p of PRESET_PERIODS) {
-    const o = el("option", "", p.label);
-    o.value = p.id;
-    periodSelect.append(o);
-  }
-  const customOption = el("option", "", t(lang, "custom"));
-  customOption.value = "custom";
-  periodSelect.append(customOption);
-
+  periodSelect.title = t(lang, "period");
   const customWrap = el("label", "custom-period");
   customWrap.title = t(lang, "customPeriodTitle");
   const customNum = el("input");
@@ -459,11 +570,15 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   $("workspace").append(root);
 
   const state: PaneState = {
-    symbol: SYMBOLS.includes(initial?.symbol as (typeof SYMBOLS)[number]) ? initial!.symbol! : "SPY",
+    symbol: allSymbols().includes(initial?.symbol ?? "") ? initial!.symbol! : "SPY",
     period: periodFromId(initial?.period?.id ?? "1d"),
     invert: initial?.invert ?? panes[0]?.state.invert ?? false,
     gapsOn: initial?.gapsOn ?? $<HTMLInputElement>("gaps-on").checked,
     gapCount: Math.max(1, Math.min(3, initial?.gapCount ?? 3)),
+    adjust: ADJUST_MODES.includes(initial?.adjust as AdjustMode) ? initial!.adjust as AdjustMode : "none",
+    indicators: normalizeIndicators(initial?.indicators ?? defaultIndicators()),
+    srOn: initial?.srOn ?? $<HTMLInputElement>("sr-on").checked,
+    srCount: Math.max(1, Math.min(5, initial?.srCount ?? 3)),
   };
   symbolSelect.value = state.symbol;
 
@@ -483,25 +598,39 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   const dm = new DrawingManager(chart, series, { magnet: magnetOn ? magnetMode : "off", keyboard: !keyboardOff, touchHitTolerance: 16 });
   dm.setStayInDrawingMode(keep);
   const gapOverlay = new GapOverlay(gapLayer, chart, series);
+  const indicatorLayer = new IndicatorLayer(chart);
+  const srLayer = new SupportResistanceLayer(series);
 
   const pane = {
     id: initial?.id ?? `pane-${Date.now().toString(36)}-${panes.length}`,
-    root, chartWrap, chart, series, dm, gapOverlay, state, candles: [] as Candle[],
+    root, chartWrap, chart, series, dm, gapOverlay, indicatorLayer, srLayer, state, candles: [] as Candle[],
     symbolSelect, periodSelect, customWrap, customNum, customUnit, applyBtn, nameEl, selbar, editor,
   } as unknown as Pane;
 
-  pane.applyData = () => {
-    pane.candles = makeCandles(rawRows, pane.state.symbol, pane.state.period);
-    series.setData(pane.candles);
-    const from = Math.max(0, pane.candles.length - 160);
-    chart.timeScale().setVisibleLogicalRange({ from, to: pane.candles.length + 12 });
-    pane.applyGaps();
+  let loadSeq = 0;
+  pane.applyData = async () => {
+    const seq = ++loadSeq;
+    try {
+      const candles = await loadCandles(rawRows, pane.state.symbol, pane.state.period, pane.state.adjust, dataSource);
+      if (seq !== loadSeq) return;
+      pane.candles = candles;
+      series.setData(candles);
+      const from = Math.max(0, candles.length - 160);
+      chart.timeScale().setVisibleLogicalRange({ from, to: candles.length + 12 });
+      pane.applyGaps();
+      pane.applyIndicators();
+      pane.applySR();
+    } catch (err) {
+      flash(t(lang, "dataSourceFailed", { msg: (err as Error).message }));
+    }
   };
   pane.applyInvert = () => {
     chart.applyOptions({ rightPriceScale: { invertScale: pane.state.invert } });
     requestAnimationFrame(() => pane.applyGaps());
   };
   pane.applyGaps = () => gapOverlay.update(pane.candles, pane.state.gapCount, pane.state.gapsOn);
+  pane.applyIndicators = () => indicatorLayer.update(pane.candles, pane.state.indicators);
+  pane.applySR = () => srLayer.update(pane.candles, pane.state.srCount, pane.state.srOn, lang);
   pane.snapshot = () => ({
     id: pane.id,
     symbol: pane.state.symbol,
@@ -509,6 +638,10 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     invert: pane.state.invert,
     gapsOn: pane.state.gapsOn,
     gapCount: pane.state.gapCount,
+    adjust: pane.state.adjust,
+    indicators: pane.state.indicators,
+    srOn: pane.state.srOn,
+    srCount: pane.state.srCount,
     drawings: JSON.parse(dm.exportJSON()) as unknown[],
   });
 
@@ -516,19 +649,19 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     try { dm.importJSON(initial.drawings); } catch { /* Ignore bad snapshot drawings. */ }
   }
 
-  symbolSelect.onchange = () => { pane.state.symbol = symbolSelect.value; pane.applyData(); setActivePane(pane); };
+  symbolSelect.onchange = () => { pane.state.symbol = symbolSelect.value; void pane.applyData(); setActivePane(pane); renderWatchlist(); };
   periodSelect.onchange = () => {
     pane.state.period = periodSelect.value === "custom"
       ? customPeriod(Number(customNum.value) || 5, customUnit.value as PeriodUnit)
       : periodFromId(periodSelect.value);
     refreshPaneHeader(pane, panes.indexOf(pane) + 1);
-    pane.applyData();
+    void pane.applyData();
     setActivePane(pane);
   };
   applyBtn.onclick = () => {
     pane.state.period = customPeriod(Number(customNum.value) || 5, customUnit.value as PeriodUnit);
     refreshPaneHeader(pane, panes.indexOf(pane) + 1);
-    pane.applyData();
+    void pane.applyData();
     setActivePane(pane);
   };
   closeBtn.onclick = () => destroyPane(pane);
@@ -569,6 +702,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     else if (e.key === "Escape") { e.preventDefault(); closeEditor(false); }
   });
   editor.addEventListener("blur", () => closeEditor(true));
+  const autoText = (): string | undefined => (window as unknown as { autoText?: string }).autoText;
   dm.on("textEdit", (d, p) => {
     const setText = (text: string) => { const cur = dm.get(d.id); if (cur && cur.text !== text) dm.update({ ...cur, text }); };
     const auto = autoText();
@@ -602,7 +736,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
 
   panes.push(pane);
   refreshPaneHeader(pane, panes.length);
-  pane.applyData();
+  void pane.applyData();
   setActivePane(pane);
   return pane;
 }
@@ -610,6 +744,8 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
 function destroyPane(pane: Pane, force = false): void {
   if (!force && panes.length <= 1) { flash(t(lang, "defaultHint")); return; }
   pane.gapOverlay.destroy();
+  pane.srLayer.destroy();
+  pane.indicatorLayer.destroy();
   pane.dm.destroy();
   pane.chart.remove();
   pane.root.remove();
@@ -626,10 +762,12 @@ function destroyPane(pane: Pane, force = false): void {
 function buildSnapshot(): WorkspaceSnapshot {
   return {
     format: "lwcd-workbench",
-    version: 1,
+    version: 2,
     savedAt: new Date().toISOString(),
     language: lang,
     panes: panes.map((p) => p.snapshot()),
+    watchlist,
+    dataSource,
   };
 }
 
@@ -637,10 +775,18 @@ function restoreSnapshot(snapshot: WorkspaceSnapshot): void {
   while (panes.length) destroyPane(panes[panes.length - 1], true);
   lang = snapshot.language === "en" ? "en" : "zh";
   localStorage.setItem("lwcd.lang", lang);
+  watchlist = normalizeWatchlist(snapshot.watchlist);
+  saveWatchlist(watchlist);
+  dataSource = { apiTemplate: snapshot.dataSource?.apiTemplate ?? "" };
+  saveDataSource(dataSource);
   for (const p of snapshot.panes.slice(0, 8)) createPane(p);
   if (!panes.length) createPane();
   applyLanguage();
   flash(t(lang, "imported", { name: "snapshot", n: panes.length }));
+}
+
+function refreshFullscreenBtn(): void {
+  $("fullscreen").textContent = document.fullscreenElement ? t(lang, "exitFullscreen") : t(lang, "fullscreen");
 }
 
 function applyLanguage(): void {
@@ -649,6 +795,11 @@ function applyLanguage(): void {
   for (const node of document.querySelectorAll<HTMLElement>("[data-i18n]")) {
     node.textContent = t(lang, node.dataset.i18n!);
   }
+  for (const node of document.querySelectorAll<HTMLElement>("[data-i18n-title]")) {
+    const text = t(lang, node.dataset.i18nTitle!);
+    node.title = text;
+    node.dataset.tip = text;
+  }
   $<HTMLSelectElement>("language").value = lang;
   $("tools-link").textContent = t(lang, "tools");
   $("npm-link").textContent = "npm";
@@ -656,18 +807,78 @@ function applyLanguage(): void {
   $("import").innerHTML = `${ICONS.upload}${t(lang, "import")}`;
   $("webdav").textContent = t(lang, "webdav");
   $("new-pane").textContent = t(lang, "newPane");
+  $("indicator-btn").textContent = t(lang, "indicators");
+  $("data-btn").textContent = t(lang, "dataSource");
   $("dav-upload").textContent = t(lang, "save");
   $("dav-download").textContent = t(lang, "load");
   $("dav-cancel").textContent = t(lang, "cancel");
-  for (const id of ["new-pane", "export", "import", "webdav"]) {
+  $("ind-apply").textContent = t(lang, "saveSettings");
+  $("ind-reset").textContent = t(lang, "reset");
+  $("ind-cancel").textContent = t(lang, "cancel");
+  $("data-apply").textContent = t(lang, "saveSettings");
+  $("data-cancel").textContent = t(lang, "cancel");
+  for (const id of ["new-pane", "export", "import", "webdav", "indicator-btn", "data-btn", "fullscreen"]) {
     const node = $(id);
-    node.dataset.tip = node.textContent ?? "";
+    node.dataset.tip = node.title || node.textContent || "";
   }
+  for (const p of panes) p.applySR();
   refreshAllHeaders();
   buildRail();
   refreshRail();
   refreshHint();
   refreshCount();
+  refreshAdjustHint();
+  refreshFullscreenBtn();
+  renderWatchlist();
+}
+
+function wireIndicators(): void {
+  const dialog = $<HTMLDialogElement>("indicator-dialog");
+  const ui = {
+    maOn: $<HTMLInputElement>("ind-ma-on"), maPeriod: $<HTMLInputElement>("ind-ma-period"),
+    volOn: $<HTMLInputElement>("ind-vol-on"),
+    macdOn: $<HTMLInputElement>("ind-macd-on"), macdFast: $<HTMLInputElement>("ind-macd-fast"),
+    macdSlow: $<HTMLInputElement>("ind-macd-slow"), macdSignal: $<HTMLInputElement>("ind-macd-signal"),
+    kdjOn: $<HTMLInputElement>("ind-kdj-on"), kdjPeriod: $<HTMLInputElement>("ind-kdj-period"),
+    rsiOn: $<HTMLInputElement>("ind-rsi-on"), rsiPeriod: $<HTMLInputElement>("ind-rsi-period"),
+  };
+  const fill = (config: IndicatorConfig) => {
+    ui.maOn.checked = config.ma.enabled; ui.maPeriod.value = String(config.ma.period);
+    ui.volOn.checked = config.volume.enabled;
+    ui.macdOn.checked = config.macd.enabled; ui.macdFast.value = String(config.macd.fast);
+    ui.macdSlow.value = String(config.macd.slow); ui.macdSignal.value = String(config.macd.signal);
+    ui.kdjOn.checked = config.kdj.enabled; ui.kdjPeriod.value = String(config.kdj.period);
+    ui.rsiOn.checked = config.rsi.enabled; ui.rsiPeriod.value = String(config.rsi.period);
+  };
+  $("indicator-btn").onclick = () => { fill(activePane?.state.indicators ?? defaultIndicators()); dialog.showModal(); };
+  $("ind-cancel").onclick = () => dialog.close();
+  $("ind-reset").onclick = () => fill(defaultIndicators());
+  $("ind-apply").onclick = () => {
+    if (!activePane) return;
+    activePane.state.indicators = normalizeIndicators({
+      ma: { enabled: ui.maOn.checked, period: Number(ui.maPeriod.value) },
+      volume: { enabled: ui.volOn.checked },
+      macd: { enabled: ui.macdOn.checked, fast: Number(ui.macdFast.value), slow: Number(ui.macdSlow.value), signal: Number(ui.macdSignal.value) },
+      kdj: { enabled: ui.kdjOn.checked, period: Number(ui.kdjPeriod.value) },
+      rsi: { enabled: ui.rsiOn.checked, period: Number(ui.rsiPeriod.value) },
+    });
+    activePane.applyIndicators();
+    dialog.close();
+  };
+}
+
+function wireDataSource(): void {
+  const dialog = $<HTMLDialogElement>("data-dialog");
+  const input = $<HTMLInputElement>("data-url");
+  $("data-btn").onclick = () => { input.value = dataSource.apiTemplate; dialog.showModal(); };
+  $("data-cancel").onclick = () => dialog.close();
+  $("data-apply").onclick = () => {
+    dataSource = { apiTemplate: input.value.trim() };
+    saveDataSource(dataSource);
+    dialog.close();
+    for (const p of panes) void p.applyData();
+    flash(dataSource.apiTemplate ? t(lang, "dataSourceOK") : t(lang, "dataSourceOff"));
+  };
 }
 
 function wireShell(): void {
@@ -703,12 +914,39 @@ function wireShell(): void {
   gapsToggle.onchange = applyGaps;
   gapCountInput.onchange = applyGaps;
 
+  const srToggle = $<HTMLInputElement>("sr-on");
+  const srCountInput = $<HTMLInputElement>("sr-count");
+  const applySR = () => {
+    const count = Math.max(1, Math.min(5, Number(srCountInput.value) || 3));
+    srCountInput.value = String(count);
+    for (const p of panes) { p.state.srOn = srToggle.checked; p.state.srCount = count; p.applySR(); }
+  };
+  srToggle.onchange = applySR;
+  srCountInput.onchange = applySR;
+
   const invertBtn = $("invert");
   invertBtn.onclick = () => {
     const next = !panes[0].state.invert;
     invertBtn.classList.toggle("active", next);
     for (const p of panes) { p.state.invert = next; p.applyInvert(); }
   };
+
+  $<HTMLSelectElement>("adjust-select").onchange = (e) => {
+    if (!activePane) return;
+    activePane.state.adjust = (e.target as HTMLSelectElement).value as AdjustMode;
+    refreshAdjustHint();
+    void activePane.applyData();
+  };
+
+  $("fullscreen").onclick = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {
+      flash(t(lang, "fullscreenFail"));
+    }
+  };
+  document.addEventListener("fullscreenchange", refreshFullscreenBtn);
 
   $<HTMLSelectElement>("language").onchange = (e) => {
     lang = (e.target as HTMLSelectElement).value === "en" ? "en" : "zh";
@@ -731,16 +969,12 @@ function wireShell(): void {
     catch (err) { flash(t(lang, "importFailed", { name: file.name, msg: (err as Error).message })); }
   };
 
-  const imageFile = $<HTMLInputElement>("imageFile");
-  imageFile.onchange = async () => {
-    const f = imageFile.files?.[0];
-    imageFile.value = "";
-    if (!f || !activePane) return;
-    const url = await new Promise<string>((res) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.readAsDataURL(f); });
-    const img = await decodeImage(url);
-    const name = `${Date.now().toString(36)}-${f.name}`;
-    cacheImage(name, img);
-    activePane.dm.addImage({ name, width: img.width, height: img.height });
+  $("add-group").onclick = () => {
+    const name = window.prompt(t(lang, "newGroupPrompt"))?.trim();
+    if (!name) return;
+    watchlist.groups.push({ id: newId("g"), name, symbols: [] });
+    saveWatchlist(watchlist);
+    renderWatchlist();
   };
 
   document.addEventListener("pointerdown", (e) => {
@@ -752,6 +986,8 @@ function wireShell(): void {
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeFlyout(); hideContextMenu(); } });
   railHover();
   wireWebDav();
+  wireIndicators();
+  wireDataSource();
 }
 
 function railHover(): void {
@@ -807,11 +1043,13 @@ function wireWebDav(): void {
 async function main(): Promise<void> {
   const savedLang = localStorage.getItem("lwcd.lang");
   if (savedLang === "zh" || savedLang === "en") lang = savedLang;
+  watchlist = loadWatchlist();
   const csv = await (await fetch(`${import.meta.env.BASE_URL}SPY.csv`)).text();
   rawRows = parseRawCsv(csv);
   wireShell();
   createPane();
   applyLanguage();
+  Object.assign(window, { __wb: { panes, getWatchlist: () => watchlist, getDataSource: () => dataSource } });
 }
 
 void main();

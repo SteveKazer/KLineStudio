@@ -1,5 +1,8 @@
-import type { PeriodSpec } from "./data";
+import type { AdjustMode, PeriodSpec } from "./data";
 import type { Lang } from "./i18n";
+import type { IndicatorConfig } from "./indicators";
+import type { DataSourceConfig } from "./provider";
+import type { Watchlist } from "./watchlist";
 
 export type PaneSnapshot = {
   id: string;
@@ -8,15 +11,21 @@ export type PaneSnapshot = {
   invert: boolean;
   gapsOn: boolean;
   gapCount: number;
+  adjust?: AdjustMode;
+  indicators?: IndicatorConfig;
+  srOn?: boolean;
+  srCount?: number;
   drawings: unknown[];
 };
 
 export type WorkspaceSnapshot = {
   format: "lwcd-workbench";
-  version: 1;
+  version: 1 | 2;
   savedAt: string;
   language: Lang;
   panes: PaneSnapshot[];
+  watchlist?: Watchlist;
+  dataSource?: DataSourceConfig;
 };
 
 export type WebDavConfig = { url: string; path: string; user: string; password: string };
@@ -71,7 +80,7 @@ export async function webDavGet(config: WebDavConfig): Promise<WorkspaceSnapshot
 
 export function parseSnapshot(data: unknown): WorkspaceSnapshot {
   const s = data as Partial<WorkspaceSnapshot>;
-  if (!s || s.format !== "lwcd-workbench" || s.version !== 1 || !Array.isArray(s.panes)) {
+  if (!s || s.format !== "lwcd-workbench" || (s.version !== 1 && s.version !== 2) || !Array.isArray(s.panes)) {
     throw new Error("Not a workbench snapshot");
   }
   return s as WorkspaceSnapshot;

@@ -12,6 +12,8 @@ export type Candle = CandlestickData<Time>;
 export type RawCandle = { time: number; open: number; high: number; low: number; close: number };
 export type PeriodUnit = "m" | "h" | "d" | "w" | "mo";
 export type PeriodSpec = { id: string; label: string; unit: PeriodUnit; count: number };
+export type AdjustMode = "none" | "forward" | "backward";
+export const ADJUST_MODES: AdjustMode[] = ["none", "forward", "backward"];
 
 export const PRESET_PERIODS: PeriodSpec[] = [
   { id: "1m", label: "1分", unit: "m", count: 1 },
@@ -173,9 +175,36 @@ function intraday(raw: RawCandle[], symbol: string, minutes: number): RawCandle[
   return out;
 }
 
+/**
+ * Simulated corporate actions. The demo CSV has no dividend data, so we insert
+ * deterministic ex-rights events to make all three adjustment modes visible.
+ * `factor < 1` means the price drops on the ex-date.
+ */
+function exRightsEvents(rows: RawCandle[]): Array<{ index: number; factor: number }> {
+  const out: Array<{ index: number; factor: number }> = [];
+  for (let i = 240; i < rows.length; i += 240) out.push({ index: i, factor: i % 480 === 0 ? 0.95 : 0.97 });
+  return out;
+}
+
+/** Apply price adjustment before period aggregation. */
+export function applyAdjustment(raw: RawCandle[], mode: AdjustMode): RawCandle[] {
+  if (mode === "none" || raw.length < 2) return raw;
+  const events = exRightsEvents(raw);
+  if (!events.length) return raw;
+  return raw.map((c, i) => {
+    let factor = 1;
+    for (const e of events) {
+      if (mode === "forward" && i < e.index) factor *= e.factor;
+      if (mode === "backward" && i >= e.index) factor /= e.factor;
+    }
+    if (factor === 1) return c;
+    return { time: c.time, open: c.open * factor, high: c.high * factor, low: c.low * factor, close: c.close * factor };
+  });
+}
+
 /** Build chart-ready candles for a symbol/period pair. */
-export function makeCandles(raw: RawCandle[], symbol: string, period: PeriodSpec): Candle[] {
-  const rows = symbolRows(raw, symbol);
+export function makeCandles(raw: RawCandle[], symbol: string, period: PeriodSpec, adjust: AdjustMode = "none"): Candle[] {
+  const rows = symbolRows(applyAdjustment(raw, adjust), symbol);
   const minutes = period.unit === "m" ? period.count : period.unit === "h" ? period.count * 60 : 0;
   const built = minutes > 0
     ? intraday(rows, symbol, minutes)

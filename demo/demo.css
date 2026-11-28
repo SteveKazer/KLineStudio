@@ -122,13 +122,27 @@ kbd { font: 11px var(--font); padding: 0 4px; border: 1px solid var(--line); bor
 .dialog-note { margin: 0 0 14px; color: var(--muted); font-size: 12px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 16px; }
 .dialog-actions .btn { border: 1px solid var(--line); }
-#indicator-dialog { width: min(560px, calc(100vw - 40px)); padding: 18px; background: var(--menu); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
-#indicator-dialog::backdrop { background: rgba(0,0,0,.65); }
-#indicator-dialog h3 { margin: 0 0 8px; }
-.ind-row, .data-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-.ind-row input[type=number], .data-row input { height: 28px; padding: 0 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--text); }
-.ind-row input[type=number] { width: 64px; }
+#indicator-dialog, #style-dialog { width: min(640px, calc(100vw - 40px)); max-height: calc(100vh - 40px); overflow-y: auto; padding: 18px; background: var(--menu); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
+#indicator-dialog::backdrop, #style-dialog::backdrop { background: rgba(0,0,0,.65); }
+#indicator-dialog h3, #style-dialog h3 { margin: 0 0 8px; }
+.ind-section { padding: 8px 0; border-top: 1px solid var(--line); }
+.ind-section h4 { margin: 0 0 6px; font-size: 12px; color: var(--muted); font-weight: 600; }
+.ind-row, .data-row, .style-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.ind-row input[type=number], .ind-row input[type=checkbox], .data-row input, .style-row input, .style-row select { height: 28px; padding: 0 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--text); }
+.ind-row input[type=checkbox] { width: 16px; height: 16px; padding: 0; accent-color: var(--accent); }
+.ind-row input[type=number] { width: 62px; }
+.ind-row .ind-name { width: 96px; font-weight: 600; }
+.ind-row .ind-param { color: var(--muted); min-width: 34px; }
+.ind-row.ma-row { padding-left: 12px; }
+.ind-row.ma-row .ind-name { width: 54px; color: var(--muted); }
 .data-row input { flex: 1; min-width: 0; }
 .data-row span { width: 76px; color: var(--muted); }
+.style-row { justify-content: space-between; }
+.style-row > span { min-width: 92px; color: var(--muted); }
+.style-row input[type=color] { width: 62px; padding: 2px; cursor: pointer; }
+.style-row input[type=range] { flex: 1; max-width: 240px; padding: 0; accent-color: var(--accent); }
+.style-row select { min-width: 110px; }
+.style-row .val { width: 34px; text-align: right; color: var(--text); }
+#keyboard-off.active { color: var(--accent); background: var(--hover); }
 .settings-section .dialog-actions { margin-top: 8px; }
 :fullscreen body { width: 100vw; height: 100vh; }

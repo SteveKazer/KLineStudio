@@ -26,6 +26,10 @@
     <button id="invert" class="btn" data-i18n-title="titleInvert"><span data-i18n="invert"></span></button>
     <button id="fullscreen" class="btn" data-i18n-title="titleFullscreen"></button>
     <div class="spacer"></div>
+    <button id="export" class="btn icon" data-i18n-title="titleExport"></button>
+    <button id="import" class="btn icon" data-i18n-title="titleImport"></button>
+    <label class="btn chn-ctl" data-i18n-title="titleLanguage"><select id="language"><option value="zh">中文</option><option value="en">English</option></select></label>
+    <button id="keyboard-off" class="btn" data-i18n-title="titleKeyboard"></button>
     <button id="settings-btn" class="btn" data-i18n-title="titleSettings"><span data-i18n="settings"></span></button>
     <input type="file" id="workspaceFile" accept="application/json,.json" hidden />
   </header>
@@ -51,25 +55,26 @@
   <dialog id="indicator-dialog">
     <h3 data-i18n="indicatorSettings"></h3>
     <p class="dialog-note" data-i18n="indicatorTitle"></p>
-    <label class="ind-row"><input type="checkbox" id="ind-ma-on" /><span data-i18n="ma"></span><span data-i18n="periodParam"></span><input type="number" id="ind-ma-period" min="2" max="250" /></label>
-    <label class="ind-row"><input type="checkbox" id="ind-vol-on" /><span data-i18n="volume"></span></label>
-    <label class="ind-row"><input type="checkbox" id="ind-macd-on" /><span data-i18n="macd"></span><span data-i18n="fast"></span><input type="number" id="ind-macd-fast" min="2" max="200" /><span data-i18n="slow"></span><input type="number" id="ind-macd-slow" min="3" max="400" /><span data-i18n="signal"></span><input type="number" id="ind-macd-signal" min="2" max="100" /></label>
-    <label class="ind-row"><input type="checkbox" id="ind-kdj-on" /><span data-i18n="kdj"></span><span data-i18n="periodParam"></span><input type="number" id="ind-kdj-period" min="2" max="100" /></label>
-    <label class="ind-row"><input type="checkbox" id="ind-rsi-on" /><span data-i18n="rsi"></span><span data-i18n="periodParam"></span><input type="number" id="ind-rsi-period" min="2" max="200" /></label>
+    <div id="indicator-fields"></div>
     <div class="dialog-actions">
       <button id="ind-reset" class="btn"></button>
-      <button id="ind-apply" class="btn primary"></button>
       <button id="ind-cancel" class="btn"></button>
+      <button id="ind-apply" class="btn primary"></button>
+    </div>
+  </dialog>
+
+  <dialog id="style-dialog">
+    <h3 data-i18n="styleTitle"></h3>
+    <p class="dialog-note" data-i18n="styleHint"></p>
+    <div id="style-fields"></div>
+    <div class="dialog-actions">
+      <button id="style-cancel" class="btn"></button>
+      <button id="style-apply" class="btn primary"></button>
     </div>
   </dialog>
 
   <dialog id="settings-dialog">
     <h3 data-i18n="settings"></h3>
-    <section class="settings-section">
-      <h4 data-i18n="general"></h4>
-      <label class="setting-row"><span data-i18n="language"></span><select id="language"><option value="zh">中文</option><option value="en">English</option></select></label>
-      <label class="setting-row"><span data-i18n="keyboardOff"></span><input type="checkbox" id="keyboard-off" /></label>
-    </section>
     <section class="settings-section">
       <h4 data-i18n="dataSource"></h4>
       <p class="dialog-note" data-i18n="dataSourceTip"></p>
@@ -86,13 +91,6 @@
       <div class="dialog-actions">
         <button id="dav-upload" class="btn"></button>
         <button id="dav-download" class="btn"></button>
-      </div>
-    </section>
-    <section class="settings-section">
-      <h4 data-i18n="workspace"></h4>
-      <div class="dialog-actions">
-        <button id="export" class="btn"></button>
-        <button id="import" class="btn"></button>
       </div>
     </section>
     <section class="settings-section">

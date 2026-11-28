@@ -21,7 +21,11 @@ import {
 import { groupName, placementText, sectionName, systemLang, t, toolName, type Lang } from "./i18n";
 import { GapOverlay } from "./gaps";
 import { loadCandles, loadDataSource, saveDataSource, type DataSourceConfig } from "./provider";
-import { defaultIndicators, IndicatorLayer, normalizeIndicators, type IndicatorConfig } from "./indicators";
+import {
+  INDICATOR_META, MAX_MA_LINES,
+  defaultIndicators, IndicatorLayer, normalizeIndicators, type IndicatorConfig,
+} from "./indicators";
+import { applyStyleToDrawings, effectiveStyle, isChannelKind, type StylePatch } from "./drawing-style";
 import { SupportResistanceLayer } from "./support-resistance";
 import { defaultWatchlist, loadWatchlist, newId, normalizeWatchlist, saveWatchlist, type Watchlist } from "./watchlist";
 import {
@@ -90,6 +94,7 @@ for (const g of TOOL_GROUPS) {
 }
 
 let lang: Lang = systemLang();
+let keyboardOff = new URLSearchParams(location.search).get("keyboard") === "off";
 let rawRows: RawCandle[] = [];
 let activePane: Pane | null = null;
 const panes: Pane[] = [];
@@ -207,6 +212,10 @@ function openContextMenu(x: number, y: number, pane: Pane): void {
   if (!ids.length) {
     contextMenu.append(flyItem(t(lang, "selectFirst"), "", t(lang, "selectFirst"), () => {}));
   } else {
+    contextMenu.append(flyItem(t(lang, "styleOpen"), "", t(lang, "titleStyle"), () => {
+      hideContextMenu();
+      openStyleDialog(pane);
+    }));
     contextMenu.append(flyItem(t(lang, "copy"), "Ctrl + drag", t(lang, "copy"), () => {
       const data = pane.series.data();
       const step = data.length > 1 ? Number(data[data.length - 1].time) - Number(data[data.length - 2].time) : 86400;
@@ -456,6 +465,11 @@ function refreshSelbar(pane: Pane): void {
     a.onclick = () => dm.toggleAnchored(one.id);
     selbar.append(a);
   }
+  const styleBtn = el("button", "tool", ICONS.Patterns);
+  styleBtn.title = t(lang, "titleStyle");
+  styleBtn.dataset.tip = styleBtn.title;
+  styleBtn.onclick = () => openStyleDialog(pane);
+  selbar.append(styleBtn);
   const hide = el("button", "tool", ICONS.eyeOff);
   hide.title = t(lang, "hide");
   hide.onclick = () => { for (const d of ds) dm.setHidden(d.id, true); };
@@ -827,6 +841,12 @@ function refreshFullscreenBtn(): void {
   $("fullscreen").textContent = document.fullscreenElement ? t(lang, "exitFullscreen") : t(lang, "fullscreen");
 }
 
+function refreshKeyboardBtn(): void {
+  const btn = $("keyboard-off");
+  btn.textContent = t(lang, keyboardOff ? "keyboardOn" : "keyboardOff");
+  btn.classList.toggle("active", keyboardOff);
+}
+
 function applyLanguage(): void {
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
   document.title = t(lang, "appTitle");
@@ -839,8 +859,8 @@ function applyLanguage(): void {
     node.dataset.tip = text;
   }
   $<HTMLSelectElement>("language").value = lang;
-  $("export").innerHTML = `${ICONS.download}${t(lang, "export")}`;
-  $("import").innerHTML = `${ICONS.upload}${t(lang, "import")}`;
+  $("export").innerHTML = ICONS.download;
+  $("import").innerHTML = ICONS.upload;
   $("new-pane").textContent = t(lang, "newPane");
   $("indicator-btn").textContent = t(lang, "indicators");
   $("dav-upload").textContent = t(lang, "save");
@@ -848,6 +868,8 @@ function applyLanguage(): void {
   $("ind-apply").textContent = t(lang, "saveSettings");
   $("ind-reset").textContent = t(lang, "reset");
   $("ind-cancel").textContent = t(lang, "cancel");
+  $("style-cancel").textContent = t(lang, "cancel");
+  $("style-apply").textContent = t(lang, "saveSettings");
   $("data-apply").textContent = t(lang, "saveSettings");
   $("settings-close").textContent = t(lang, "settingsClose");
   $("workspace").dataset.empty = t(lang, "noPaneHint");
@@ -864,39 +886,202 @@ function applyLanguage(): void {
   refreshCount();
   refreshAdjustHint();
   refreshFullscreenBtn();
+  refreshKeyboardBtn();
   renderWatchlist();
+}
+
+let stylePane: Pane | null = null;
+
+function hexColor(value: string): string {
+  return /^#[0-9a-f]{6}$/i.test(value) ? value : "#2962ff";
+}
+
+function openStyleDialog(pane: Pane): void {
+  const ids = pane.dm.selection();
+  if (!ids.length) { flash(t(lang, "selectFirst")); return; }
+  stylePane = pane;
+  const drawings = ids.map((id) => pane.dm.get(id)).filter((d): d is Drawing => !!d);
+  if (!drawings.length) return;
+  const first = effectiveStyle(drawings[0]);
+  const hasChannel = drawings.some((d) => isChannelKind(d.kind));
+  const hasMulti = drawings.some((d) => d.kind === "multi-channel");
+  const root = $("style-fields");
+  root.replaceChildren();
+  root.dataset.channel = hasChannel ? "1" : "";
+  root.dataset.multi = hasMulti ? "1" : "";
+
+  const row = (labelKey: string): HTMLElement => {
+    const r = el("label", "style-row");
+    r.append(el("span", "", t(lang, labelKey)));
+    root.append(r);
+    return r;
+  };
+  const input = (type: string, id: string): HTMLInputElement => {
+    const i = el("input");
+    i.type = type;
+    i.id = id;
+    return i;
+  };
+
+  const color = input("color", "style-color");
+  color.value = hexColor(first.color);
+  row("styleColor").append(color);
+
+  const line = el("select") as HTMLSelectElement;
+  line.id = "style-line";
+  for (const value of ["solid", "dashed", "dotted"] as const) {
+    const option = el("option");
+    option.value = value;
+    option.textContent = t(lang, `line${value.charAt(0).toUpperCase()}${value.slice(1)}`);
+    line.append(option);
+  }
+  line.value = first.lineStyle;
+  row("styleLineStyle").append(line);
+
+  const width = input("number", "style-width");
+  width.min = "1"; width.max = "12"; width.step = "1";
+  width.value = String(first.width);
+  row("styleWidth").append(width);
+
+  if (hasChannel) {
+    const fill = input("checkbox", "style-fill");
+    fill.checked = first.fillBackground;
+    row("styleFill").append(fill);
+    const bg = input("color", "style-bg");
+    bg.value = hexColor(first.backgroundColor);
+    row("styleBgColor").append(bg);
+    const trans = input("range", "style-trans");
+    trans.min = "0"; trans.max = "100"; trans.step = "5";
+    trans.value = String(first.transparency);
+    const value = el("span", "val", `${first.transparency}%`);
+    trans.oninput = () => { value.textContent = `${trans.value}%`; };
+    const transRow = row("styleTransparency");
+    transRow.append(trans, value);
+    if (hasMulti) {
+      const channels = input("number", "style-channels");
+      channels.min = "1"; channels.max = "50"; channels.step = "1";
+      channels.value = String(first.channelCount);
+      row("styleChannels").append(channels);
+    }
+  }
+  $<HTMLDialogElement>("style-dialog").showModal();
+}
+
+function wireStyle(): void {
+  const dialog = $<HTMLDialogElement>("style-dialog");
+  $("style-cancel").onclick = () => dialog.close();
+  $("style-apply").onclick = () => {
+    if (!stylePane) return;
+    const root = $("style-fields");
+    const color = $<HTMLInputElement>("style-color");
+    const line = $<HTMLSelectElement>("style-line");
+    const width = $<HTMLInputElement>("style-width");
+    const patch: StylePatch = {
+      color: color.value,
+      lineStyle: line.value as StylePatch["lineStyle"],
+      width: Math.max(1, Math.min(12, Math.floor(Number(width.value) || 1))),
+    };
+    if (root.dataset.channel) {
+      patch.fillBackground = $<HTMLInputElement>("style-fill").checked;
+      patch.backgroundColor = $<HTMLInputElement>("style-bg").value;
+      patch.transparency = Math.max(0, Math.min(100, Number($<HTMLInputElement>("style-trans").value) || 0));
+      if (root.dataset.multi) {
+        patch.channelCount = Math.max(1, Math.min(50, Math.floor(Number($<HTMLInputElement>("style-channels").value) || 2)));
+      }
+    }
+    applyStyleToDrawings(stylePane.dm, stylePane.dm.selection(), patch);
+    dialog.close();
+    flash(t(lang, "styleApplied"));
+  };
 }
 
 function wireIndicators(): void {
   const dialog = $<HTMLDialogElement>("indicator-dialog");
-  const ui = {
-    maOn: $<HTMLInputElement>("ind-ma-on"), maPeriod: $<HTMLInputElement>("ind-ma-period"),
-    volOn: $<HTMLInputElement>("ind-vol-on"),
-    macdOn: $<HTMLInputElement>("ind-macd-on"), macdFast: $<HTMLInputElement>("ind-macd-fast"),
-    macdSlow: $<HTMLInputElement>("ind-macd-slow"), macdSignal: $<HTMLInputElement>("ind-macd-signal"),
-    kdjOn: $<HTMLInputElement>("ind-kdj-on"), kdjPeriod: $<HTMLInputElement>("ind-kdj-period"),
-    rsiOn: $<HTMLInputElement>("ind-rsi-on"), rsiPeriod: $<HTMLInputElement>("ind-rsi-period"),
+  const root = $("indicator-fields");
+  let config: IndicatorConfig = defaultIndicators();
+
+  const render = (cfg: IndicatorConfig): void => {
+    config = normalizeIndicators(cfg);
+    root.replaceChildren();
+    for (const slot of ["main", "sub"] as const) {
+      const section = el("div", "ind-section");
+      section.append(el("h4", "", t(lang, slot === "main" ? "mainIndicators" : "subIndicators")));
+      for (const meta of INDICATOR_META.filter((m) => m.slot === slot)) {
+        const group = config[meta.key] as unknown as Record<string, unknown>;
+        const row = el("div", "ind-row");
+        const on = el("input");
+        on.type = "checkbox";
+        on.checked = group.enabled === true;
+        on.dataset.key = meta.key;
+        on.dataset.field = "enabled";
+        row.append(on, el("span", "ind-name", t(lang, meta.nameKey)));
+        for (const p of meta.params) {
+          row.append(el("span", "ind-param", t(lang, p.labelKey)));
+          const input = el("input");
+          input.type = "number";
+          input.min = String(p.min);
+          input.max = String(p.max);
+          input.step = p.float ? "0.01" : "1";
+          input.value = String(group[p.key] ?? p.min);
+          input.dataset.key = meta.key;
+          input.dataset.param = p.key;
+          row.append(input);
+        }
+        section.append(row);
+        if (meta.special === "ma") {
+          config.ma.lines.forEach((maLine, i) => {
+            const r = el("div", "ind-row ma-row");
+            const cb = el("input");
+            cb.type = "checkbox";
+            cb.checked = maLine.enabled;
+            cb.dataset.maIndex = String(i);
+            cb.dataset.maField = "enabled";
+            r.append(cb, el("span", "ind-name", t(lang, "maNo", { i: i + 1 })));
+            const period = el("input");
+            period.type = "number";
+            period.min = "2";
+            period.max = "500";
+            period.step = "1";
+            period.value = String(maLine.period);
+            period.dataset.maIndex = String(i);
+            period.dataset.maField = "period";
+            r.append(el("span", "ind-param", t(lang, "periodParam")), period);
+            section.append(r);
+          });
+        }
+      }
+      root.append(section);
+    }
   };
-  const fill = (config: IndicatorConfig) => {
-    ui.maOn.checked = config.ma.enabled; ui.maPeriod.value = String(config.ma.period);
-    ui.volOn.checked = config.volume.enabled;
-    ui.macdOn.checked = config.macd.enabled; ui.macdFast.value = String(config.macd.fast);
-    ui.macdSlow.value = String(config.macd.slow); ui.macdSignal.value = String(config.macd.signal);
-    ui.kdjOn.checked = config.kdj.enabled; ui.kdjPeriod.value = String(config.kdj.period);
-    ui.rsiOn.checked = config.rsi.enabled; ui.rsiPeriod.value = String(config.rsi.period);
+
+  const collect = (): IndicatorConfig => {
+    const next = normalizeIndicators(config);
+    for (const meta of INDICATOR_META) {
+      const group = next[meta.key] as unknown as Record<string, unknown>;
+      const on = root.querySelector<HTMLInputElement>(`input[data-key="${meta.key}"][data-field="enabled"]`);
+      if (on) group.enabled = on.checked;
+      for (const p of meta.params) {
+        const input = root.querySelector<HTMLInputElement>(`input[data-key="${meta.key}"][data-param="${p.key}"]`);
+        if (!input) continue;
+        const n = Number(input.value);
+        group[p.key] = Number.isFinite(n) ? (p.float ? Math.round(n * 100) / 100 : Math.floor(n)) : group[p.key];
+      }
+    }
+    for (let i = 0; i < MAX_MA_LINES; i++) {
+      const cb = root.querySelector<HTMLInputElement>(`input[data-ma-index="${i}"][data-ma-field="enabled"]`);
+      const input = root.querySelector<HTMLInputElement>(`input[data-ma-index="${i}"][data-ma-field="period"]`);
+      if (cb) next.ma.lines[i].enabled = cb.checked;
+      if (input) next.ma.lines[i].period = Math.max(2, Math.min(500, Math.floor(Number(input.value) || 5)));
+    }
+    return normalizeIndicators(next);
   };
-  $("indicator-btn").onclick = () => { fill(activePane?.state.indicators ?? defaultIndicators()); dialog.showModal(); };
+
+  $("indicator-btn").onclick = () => { render(activePane?.state.indicators ?? defaultIndicators()); dialog.showModal(); };
   $("ind-cancel").onclick = () => dialog.close();
-  $("ind-reset").onclick = () => fill(defaultIndicators());
+  $("ind-reset").onclick = () => render(defaultIndicators());
   $("ind-apply").onclick = () => {
     if (!activePane) return;
-    activePane.state.indicators = normalizeIndicators({
-      ma: { enabled: ui.maOn.checked, period: Number(ui.maPeriod.value) },
-      volume: { enabled: ui.volOn.checked },
-      macd: { enabled: ui.macdOn.checked, fast: Number(ui.macdFast.value), slow: Number(ui.macdSlow.value), signal: Number(ui.macdSignal.value) },
-      kdj: { enabled: ui.kdjOn.checked, period: Number(ui.kdjPeriod.value) },
-      rsi: { enabled: ui.rsiOn.checked, period: Number(ui.rsiPeriod.value) },
-    });
+    activePane.state.indicators = collect();
     activePane.applyIndicators();
     dialog.close();
   };
@@ -930,14 +1115,13 @@ function wireShell(): void {
   };
   $("settings-close").onclick = () => settingsDialog.close();
 
-  const keyboardToggle = $<HTMLInputElement>("keyboard-off");
-  keyboardToggle.checked = new URLSearchParams(location.search).get("keyboard") === "off";
-  keyboardToggle.addEventListener("change", () => {
+  $("keyboard-off").onclick = () => {
     const url = new URL(location.href);
-    if (keyboardToggle.checked) url.searchParams.set("keyboard", "off");
-    else url.searchParams.delete("keyboard");
+    if (keyboardOff) url.searchParams.delete("keyboard");
+    else url.searchParams.set("keyboard", "off");
     location.assign(url.toString());
-  });
+  };
+  refreshKeyboardBtn();
 
   // The channel count is asked when the multi-channel tool is selected, not
   // kept in the top bar.
@@ -1052,6 +1236,7 @@ function wireShell(): void {
   railHover();
   wireWebDav();
   wireIndicators();
+  wireStyle();
   wireDataSource();
 }
 

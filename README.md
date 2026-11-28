@@ -33,8 +33,8 @@ volume-based tools, shapes, text and notes). List: [docs/TOOLS.md](docs/TOOLS.md
 > Import/export, language and the keyboard-shortcut switch sit in the top bar;
 > data source, WebDAV, GitHub and contact live in Settings. The watchlist folds
 > away and reappears when the left edge is hovered; it has a pinned favourites
-> list (star any symbol) and a search box for stocks, futures, spot metals,
-> forex, crypto and arbitrary vendor codes, with recent picks and add-to-group.
+> list (star any symbol) and a search box for A-share / Hong Kong / US / futures
+> codes and names, with recent picks and add-to-group.
 > Drawing labels (pattern names, stats wording, text placeholders) follow the
 > selected language, and pane headers show the symbol and period instead of a
 > generic pane number. The emoji and image-insert tools are hidden in this
@@ -42,22 +42,24 @@ volume-based tools, shapes, text and notes). List: [docs/TOOLS.md](docs/TOOLS.md
 > published package API is unchanged. WebDAV requires the server to allow
 > browser CORS.
 >
-> **Data source:** the default provider is East Money. Six-digit A-share codes
-> (600519, 000001, 300750 ...) load live OHLC and adjustment; the search panel
-> has one-click lists for Shanghai, Shenzhen and ChiNext, and name/code search
-> uses East Money suggestions. Other codes still use the bundled demo series.
-> In **Settings → Data source** you can switch to `Custom API` and enter an
-> HTTP template such as
-> `https://your-api.com/kline?symbol={symbol}&period={period}&adjust={adjust}`,
-> or force `Built-in demo data`. The custom endpoint must return
-> `[{time,open,high,low,close}, ...]` with `time` as a Unix timestamp in
-> seconds; `demo/public/api-sample.json` is a tiny example. Only
-> `demo/provider.ts` / `demo/eastmoney.ts` need changing to plug in another
-> vendor.
+> **Data source:** all prices are real. The default provider is East Money's
+> free public quote API (no key; the same source used by open-source clients
+> such as akshare). The search panel has one-click lists for Shanghai,
+> Shenzhen, ChiNext, Hong Kong, US stocks and Chinese futures; name/code search
+> uses East Money suggestions. The smallest bar is **1 minute** (the free
+> endpoint serves the latest session at 1m; 5m and above reach further back),
+> and the price axis always autoscales from the selected symbol's own candles.
+> There is no built-in demo/sample series any more. In **Settings → Data
+> source** you can switch to `Custom API` and enter an HTTP template such as
+> `https://your-api.com/kline?symbol={symbol}&period={period}&adjust={adjust}`.
+> The endpoint must return `[{time,open,high,low,close}, ...]` with `time` as a
+> Unix timestamp in seconds. Only `demo/provider.ts` / `demo/eastmoney.ts` need
+> changing to plug in another vendor.
 >
 > The last-close price line is off by default; the top-bar **Close line**
 > button turns it on for every pane. The drawing selection bar appears only
-> after you explicitly click a line with the cursor tool, not after placement.
+> after you explicitly click a line with the cursor tool, not after placement;
+> a near miss is ignored and clicking outside the chart clears the toolbar.
 
 > Version 0.2 breaks the 0.1 API: the tool classes of 0.1 are replaced by one
 > `DrawingManager` on a shared drawing core. See [CHANGELOG.md](CHANGELOG.md).

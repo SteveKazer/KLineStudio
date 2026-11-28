@@ -4,11 +4,12 @@
 
 ### Added (fork)
 
-- East Money market data (`demo/eastmoney.ts`): default provider loads live
-  A-share OHLC for six-digit codes, with Shanghai / Shenzhen / ChiNext lists in
-  the search panel and JSONP name suggestions. Settings can switch between
-  East Money, a custom HTTP template and the bundled demo series
-  (`demo/provider.ts`). Price scales autoscale from each symbol's own candles.
+- Real market data only (`demo/eastmoney.ts`, `demo/provider.ts`): the free
+  East Money public API (no key, also used by open-source clients) now covers
+  Shanghai / Shenzhen / ChiNext, Hong Kong, US stocks and Chinese futures,
+  down to 1-minute bars, with market tabs and JSONP name/code suggestions.
+  The bundled demo CSV, simulated candles and `demo` provider were removed;
+  price scales autoscale from each symbol's own real candles.
 - Top-bar **Close line** switch shows the last close price line and label on
   every pane; off by default and saved in snapshots / local preferences.
 
@@ -22,10 +23,9 @@
   mouse hit slop (demo: 2 px); clicking outside the chart clears any stale
   selection from every pane.
 
-- Workbench symbol search: a catalogue covering stocks, futures, spot metals,
-  forex, crypto and indices, with zh/en names, recent picks, star-to-favourite
-  and add-to-group from the result row. Any free-text code is kept as a result
-  and sent verbatim to the configured data API (`demo/symbols.ts`).
+- Workbench symbol search: live East Money names and market prefixes, recent
+  picks, star-to-favourite and add-to-group from the result row
+  (`demo/symbols.ts`). The old hard-coded catalogue is gone.
 - Drawing label localisation: the demo supplies a `formatLabel` hook so pattern
   names (`Left Shoulder` / `Head` / `Right Shoulder`), status words, stats
   wording and text-tool placeholders follow the UI language on every pane and

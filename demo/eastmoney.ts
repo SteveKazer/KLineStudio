@@ -1,10 +1,11 @@
 /**
- * East Money (东方财富) public quotes for the workbench.
+ * Free public quotes from East Money (东方财富), the same source used by
+ * open-source clients such as akshare. No API key, browser-friendly:
+ * clist / kline answer with CORS, the suggestion endpoint is read via JSONP.
  *
- * Two endpoints are used:
- *  - clist: stock lists for Shanghai / Shenzhen / ChiNext (browser CORS OK)
- *  - kline: OHLC history; klt 1/5/15/30/60/101/102/103 and fqt 0/1/2
- * The symbol suggestion endpoint has no CORS header, so it is read with JSONP.
+ * Supported markets: Shanghai / Shenzhen / ChiNext A shares, Hong Kong,
+ * US stocks and Chinese futures. The smallest bar is 1 minute; the free
+ * endpoint serves the latest session for 1m and a longer window for 5m+.
  * All network functions take an injectable transport for unit tests.
  */
 import type { AdjustMode, PeriodSpec, RawCandle } from "./data";
@@ -15,34 +16,62 @@ const LIST_API = "https://push2.eastmoney.com/api/qt/clist/get";
 const SUGGEST_API = "https://searchapi.eastmoney.com/api/suggest/get";
 const SUGGEST_TOKEN = "D43BF722C8E33BDC906FB84D85E326E8";
 
-export type EastmoneyMarket = "sh" | "sz" | "gem";
+export type EastmoneyMarket = "sh" | "sz" | "gem" | "hk" | "us" | "futures";
 
-export type MarketDef = { id: EastmoneyMarket; labelKey: string; fs: string };
+export type MarketDef = {
+  id: EastmoneyMarket;
+  labelKey: string;
+  fs: string;
+  /** Sort field: turnover for HK/US/futures, change for the A-share lists. */
+  fid?: string;
+};
 
-/** Shanghai A + STAR, Shenzhen A + ChiNext, and ChiNext alone. */
+/** All lists are real East Money quotes; no bundled sample symbols remain. */
 export const EASTMONEY_MARKETS: MarketDef[] = [
   { id: "sh", labelKey: "marketSh", fs: "m:1+t:2,m:1+t:23" },
   { id: "sz", labelKey: "marketSz", fs: "m:0+t:6,m:0+t:80" },
   { id: "gem", labelKey: "marketGem", fs: "m:0+t:80" },
+  { id: "hk", labelKey: "marketHK", fs: "m:116+t:3,m:116+t:4", fid: "f6" },
+  { id: "us", labelKey: "marketUS", fs: "m:105+t:1,m:106+t:1,m:107+t:1", fid: "f6" },
+  { id: "futures", labelKey: "marketFutures", fs: "m:113,m:114,m:115,m:8", fid: "f6" },
 ];
 
+/** Canonical symbols are East Money quote ids (`market.code`). */
 export function isEastmoneySymbol(code: string): boolean {
-  return /^\d{6}$/.test(code.trim());
+  return eastmoneySecid(code) !== null || /^[A-Za-z][A-Za-z0-9._-]*$/.test(code.trim());
 }
 
-/** 1 = Shanghai (including STAR), 0 = Shenzhen (including ChiNext). */
+/** 1 = Shanghai, 0 = Shenzhen, 116 = Hong Kong; other markets need an explicit prefix. */
 export function eastmoneySecid(code: string): string | null {
-  const s = code.trim();
-  if (!isEastmoneySymbol(s)) return null;
-  return `${/^[69]/.test(s) ? "1" : "0"}.${s}`;
+  const s = code.trim().toUpperCase();
+  const prefixed = /^(\d{1,4})\.([A-Z0-9._-]+)$/.exec(s);
+  if (prefixed) return `${Number(prefixed[1])}.${prefixed[2]}`;
+  if (/^\d{6}$/.test(s)) return `${/^[69]/.test(s) ? "1" : "0"}.${s}`;
+  if (/^\d{5}$/.test(s)) return `116.${s}`;
+  return null;
+}
+
+function categoryFromMarketNumber(market: string, code: string): SymbolCategory {
+  switch (market) {
+    case "1": return /^[69]/.test(code) ? "sh" : "sh";
+    case "0": return /^3/.test(code) ? "gem" : "sz";
+    case "116": return "hk";
+    case "105":
+    case "106":
+    case "107": return "us";
+    case "113":
+    case "114":
+    case "115":
+    case "8": return "futures";
+    default: return "stock";
+  }
 }
 
 export function categoryForCode(code: string): SymbolCategory {
-  if (/^(688|689)/.test(code)) return "sh";
-  if (/^6/.test(code)) return "sh";
-  if (/^3/.test(code)) return "gem";
-  if (/^[08]/.test(code)) return "sz";
-  return "stock";
+  const secid = eastmoneySecid(code);
+  if (!secid) return "stock";
+  const [market, symbol] = secid.split(".");
+  return categoryFromMarketNumber(market, symbol);
 }
 
 type FetchLike = (url: string) => Promise<{ ok: boolean; status: number; statusText: string; json(): Promise<unknown> }>;
@@ -127,26 +156,30 @@ export function groupCandles(rows: RawCandle[], group: number, intraday: boolean
 }
 
 export async function fetchEastmoneyCandles(
-  code: string,
+  symbol: string,
   period: PeriodSpec,
   adjust: AdjustMode,
   fetcher: FetchLike = fetch as FetchLike,
 ): Promise<RawCandle[]> {
-  const secid = eastmoneySecid(code);
-  if (!secid) throw new Error(`${code} is not an East Money A-share code`);
+  const secid = eastmoneySecid(symbol);
+  if (!secid) throw new Error(`${symbol} needs a market-prefixed code, e.g. 116.00700 or 105.AAPL`);
   const { klt, group, intraday } = kltForPeriod(period);
-  const fqt = adjust === "forward" ? 1 : adjust === "backward" ? 2 : 0;
-  const url = `${KLINE_API}?secid=${secid}&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58&klt=${klt}&fqt=${fqt}&beg=0&end=20500101&lmt=1200`;
+  // Only A shares have adjustment factors; HK/US/futures ignore fqt.
+  const market = secid.split(".")[0];
+  const fqt = (market === "1" || market === "0")
+    ? (adjust === "forward" ? 1 : adjust === "backward" ? 2 : 0)
+    : 0;
+  const url = `${KLINE_API}?secid=${secid}&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58&klt=${klt}&fqt=${fqt}&beg=0&end=20500101&lmt=10000`;
   const res = await fetcher(url);
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
   const payload: unknown = await res.json();
   const data = (payload as { data?: { klines?: unknown } }).data;
   const rows = parseKlines(data?.klines);
-  if (!rows.length) throw new Error(`No East Money candles for ${code}`);
+  if (!rows.length) throw new Error(`No East Money candles for ${symbol}`);
   return groupCandles(rows, group, intraday);
 }
 
-function parseList(data: unknown, fallbackCategory: SymbolCategory): SymbolInfo[] {
+function parseList(data: unknown, market: EastmoneyMarket): SymbolInfo[] {
   const diff = (data as { data?: { diff?: unknown } }).data?.diff;
   if (!Array.isArray(diff)) return [];
   const out: SymbolInfo[] = [];
@@ -155,8 +188,15 @@ function parseList(data: unknown, fallbackCategory: SymbolCategory): SymbolInfo[
     const r = row as Record<string, unknown>;
     const code = String(r.f12 ?? "").trim();
     const name = String(r.f14 ?? "").trim();
-    if (!/^\d{6}$/.test(code) || !name) continue;
-    out.push({ code, zh: name, en: name, category: fallbackCategory });
+    if (!code || !name) continue;
+    const marketNo = String(r.f13 ?? "");
+    const secid = marketNo ? `${marketNo}.${code}` : eastmoneySecid(code);
+    if (!secid) continue;
+    const [m, c] = secid.split(".");
+    const category = market === "sh" || market === "sz" || market === "gem"
+      ? (market === "gem" ? "gem" : market === "sz" ? "sz" : "sh")
+      : categoryFromMarketNumber(m, c);
+    out.push({ code: secid, display: code, zh: name, en: name, category });
   }
   return out;
 }
@@ -168,11 +208,12 @@ export async function fetchEastmoneyMarket(
 ): Promise<SymbolInfo[]> {
   const def = EASTMONEY_MARKETS.find((m) => m.id === market);
   if (!def) return [];
-  const url = `${LIST_API}?pn=1&pz=${Math.max(1, Math.min(100, limit))}&po=1&np=1&fltt=2&invt=2&fid=f3&fs=${encodeURIComponent(def.fs)}&fields=f12,f13,f14,f2,f3`;
+  const fid = def.fid ?? "f3";
+  const url = `${LIST_API}?pn=1&pz=${Math.max(1, Math.min(100, limit))}&po=1&np=1&fltt=2&invt=2&fid=${fid}&fs=${encodeURIComponent(def.fs)}&fields=f12,f13,f14,f2,f3,f6`;
   const res = await fetcher(url);
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
   const payload: unknown = await res.json();
-  return parseList(payload, market === "gem" ? "gem" : market === "sz" ? "sz" : "sh");
+  return parseList(payload, market);
 }
 
 export type Jsonp = (url: string) => Promise<unknown>;
@@ -204,13 +245,29 @@ export async function searchEastmoney(query: string, transport: Jsonp = jsonp): 
   const data = (payload as { QuotationCodeTable?: { Data?: unknown } }).QuotationCodeTable?.Data;
   if (!Array.isArray(data)) return [];
   const out: SymbolInfo[] = [];
+  const seen = new Set<string>();
   for (const row of data) {
     if (!row || typeof row !== "object") continue;
     const r = row as Record<string, unknown>;
-    const code = String(r.Code ?? "").trim();
+    const display = String(r.Code ?? "").trim();
     const name = String(r.Name ?? "").trim();
-    if (!code || !name) continue;
-    out.push({ code, zh: name, en: name, category: categoryForCode(code) });
+    if (!display || !name) continue;
+    const secid = String(r.QuoteID ?? "").trim() || (r.MktNum ? `${r.MktNum}.${display}` : eastmoneySecid(display));
+    if (!secid || seen.has(secid)) continue;
+    seen.add(secid);
+    const [m, c] = secid.split(".");
+    out.push({ code: secid, display, zh: name, en: name, category: categoryFromMarketNumber(m, c) });
   }
   return out;
+}
+
+/** Plain A/HK codes map directly; US and futures names are resolved by search. */
+export async function resolveEastmoneySymbol(query: string, transport: Jsonp = jsonp): Promise<string | null> {
+  const q = query.trim();
+  const direct = eastmoneySecid(q);
+  if (direct) return direct;
+  if (!/^[A-Za-z][A-Za-z0-9._-]*$/.test(q)) return null;
+  const found = await searchEastmoney(q, transport);
+  const exact = found.find((s) => (s.display ?? s.code).toUpperCase() === q.toUpperCase());
+  return (exact ?? found[0])?.code ?? null;
 }

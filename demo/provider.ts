@@ -1,30 +1,28 @@
 /**
- * Data access point for the workbench.
- *
- * Three sources are supported:
- *  - eastmoney (default): A-share codes (600519, 000001, 300750 ...) load real
- *    OHLC from East Money; other codes fall back to the bundled demo series.
+ * Data access point for the workbench. There is no synthetic demo series:
+ *  - eastmoney (default): real A-share / Hong Kong / US / futures candles,
+ *    1-minute and above, from the free public East Money quote API.
  *  - custom: an HTTP template returns [{time,open,high,low,close}, ...] with
  *    `time` in Unix seconds; {symbol}, {period} and {adjust} are substituted.
- *  - demo: deterministic candles derived from the bundled SPY CSV.
- * To plug in another vendor, only the custom fetch branch needs changing.
+ * The old "demo" provider is normalised to eastmoney for saved snapshots.
  */
-import type { Candle, PeriodSpec, RawCandle, AdjustMode } from "./data";
-import { makeCandles } from "./data";
-import { fetchEastmoneyCandles, isEastmoneySymbol } from "./eastmoney";
+import type { Candle, PeriodSpec, AdjustMode } from "./data";
+import { fetchEastmoneyCandles, resolveEastmoneySymbol } from "./eastmoney";
 
-export type DataSourceProvider = "eastmoney" | "custom" | "demo";
+export type DataSourceProvider = "eastmoney" | "custom";
 export type DataSourceConfig = { provider: DataSourceProvider; apiTemplate: string };
 
 const KEY = "lwcd.datasource";
-const PROVIDERS: DataSourceProvider[] = ["eastmoney", "custom", "demo"];
+const PROVIDERS: DataSourceProvider[] = ["eastmoney", "custom"];
 
 export function normalizeDataSource(value: unknown): DataSourceConfig {
   const raw = (value && typeof value === "object" ? value : {}) as Partial<DataSourceConfig>;
   const apiTemplate = typeof raw.apiTemplate === "string" ? raw.apiTemplate : "";
-  const provider = PROVIDERS.includes(raw.provider as DataSourceProvider)
-    ? raw.provider as DataSourceProvider
-    : apiTemplate ? "custom" : "eastmoney";
+  const provider = String(raw.provider ?? "") === "demo"
+    ? "eastmoney"
+    : PROVIDERS.includes(raw.provider as DataSourceProvider)
+      ? raw.provider as DataSourceProvider
+      : apiTemplate ? "custom" : "eastmoney";
   return { provider, apiTemplate };
 }
 
@@ -75,7 +73,6 @@ async function loadCustom(
 }
 
 export async function loadCandles(
-  rawRows: RawCandle[],
   symbol: string,
   period: PeriodSpec,
   adjust: AdjustMode,
@@ -86,9 +83,8 @@ export async function loadCandles(
     if (!apiTemplate) throw new Error("Custom data source has no URL template");
     return loadCustom(apiTemplate, symbol, period, adjust);
   }
-  if (provider === "eastmoney" && isEastmoneySymbol(symbol)) {
-    const rows = await fetchEastmoneyCandles(symbol, period, adjust);
-    return rows.slice(-1200).map((c) => ({ ...c, time: c.time as Candle["time"] }));
-  }
-  return makeCandles(rawRows, symbol, period, adjust);
+  const secid = await resolveEastmoneySymbol(symbol);
+  if (!secid) throw new Error(`Cannot resolve ${symbol}; pick a symbol from search or use a custom API`);
+  const rows = await fetchEastmoneyCandles(secid, period, adjust);
+  return rows.slice(-2000).map((c) => ({ ...c, time: c.time as Candle["time"] }));
 }

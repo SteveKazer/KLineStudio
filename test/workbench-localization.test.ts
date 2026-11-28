@@ -1,22 +1,34 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { makeLabelFormatter } from "../demo/labels";
-import { searchSymbols, symbolName } from "../demo/symbols";
+import { displayCode, rememberSymbols, resetSymbolsForTest, searchSymbols, symbolName } from "../demo/symbols";
 import type { DrawingLabel } from "../src";
 
-describe("workbench symbol search", () => {
-  it("searches stocks, futures and spot by code or name", () => {
-    expect(searchSymbols("600519").map((s) => s.code)).toEqual(["600519"]);
-    expect(searchSymbols("黄金").map((s) => s.code)).toContain("XAUUSD");
-    expect(searchSymbols("gold").map((s) => s.code)).toContain("GC");
+describe("workbench symbol search (live metadata only)", () => {
+  beforeEach(() => {
+    // Each test installs only the symbols the data source would have returned.
+    resetSymbolsForTest();
   });
 
-  it("keeps an arbitrary vendor code as a free-text result", () => {
+  it("finds remembered A-share / HK / US symbols by code and name", () => {
+    rememberSymbols([
+      { code: "1.600519", display: "600519", zh: "贵州茅台", en: "Kweichow Moutai", category: "sh" },
+      { code: "116.00700", display: "00700", zh: "腾讯控股", en: "Tencent", category: "hk" },
+      { code: "105.AAPL", display: "AAPL", zh: "苹果", en: "Apple", category: "us" },
+    ]);
+    expect(searchSymbols("600519").map((s) => s.code)).toEqual(["1.600519"]);
+    expect(searchSymbols("腾讯").map((s) => s.code)).toContain("116.00700");
+    expect(searchSymbols("apple").map((s) => s.code)).toContain("105.AAPL");
+  });
+
+  it("keeps a free-text code for the data source to resolve", () => {
     expect(searchSymbols("999999")[0].code).toBe("999999");
   });
 
-  it("shows names in the active language", () => {
-    expect(symbolName("XAUUSD", "zh")).toBe("现货黄金");
-    expect(symbolName("XAUUSD", "en")).toBe("Spot Gold");
+  it("shows short codes and names in the active language", () => {
+    rememberSymbols([{ code: "105.AAPL", display: "AAPL", zh: "苹果", en: "Apple", category: "us" }]);
+    expect(displayCode("105.AAPL")).toBe("AAPL");
+    expect(symbolName("105.AAPL", "zh")).toBe("苹果");
+    expect(symbolName("105.AAPL", "en")).toBe("Apple");
   });
 });
 

@@ -15,8 +15,8 @@ import { DrawingManager, isAnchorable, VERSION, type Drawing, type DrawingKind, 
 import { ICONS } from "./icons";
 import { TOOL_GROUPS, type ToolEntry } from "./tool-groups";
 import {
-  ADJUST_MODES, customPeriod, parseRawCsv, periodFromId, PRESET_PERIODS, SYMBOLS,
-  type AdjustMode, type Candle, type PeriodSpec, type PeriodUnit, type RawCandle,
+  ADJUST_MODES, customPeriod, periodFromId, PRESET_PERIODS,
+  type AdjustMode, type Candle, type PeriodSpec, type PeriodUnit,
 } from "./data";
 import { groupName, placementText, sectionName, systemLang, t, toolName, type Lang } from "./i18n";
 import { GapOverlay } from "./gaps";
@@ -34,8 +34,8 @@ import {
   saveWatchlist, toggleFavorite, type Watchlist,
 } from "./watchlist";
 import {
-  allCatalogSymbols, loadRecent, rememberSymbol, rememberSymbols, searchSymbols,
-  symbolInfo, symbolName, type SymbolInfo,
+  allCatalogSymbols, displayCode, loadRecent, rememberSymbol, rememberSymbols,
+  searchSymbols, symbolInfo, symbolName, type SymbolInfo,
 } from "./symbols";
 import {
   downloadSnapshot, loadWebDavConfig, parseSnapshot, saveWebDavConfig,
@@ -104,7 +104,6 @@ for (const g of TOOL_GROUPS) {
 
 let lang: Lang = systemLang();
 let keyboardOff = new URLSearchParams(location.search).get("keyboard") === "off";
-let rawRows: RawCandle[] = [];
 let activePane: Pane | null = null;
 const panes: Pane[] = [];
 let watchlist: Watchlist = defaultWatchlist();
@@ -298,7 +297,7 @@ function unitOptions(langNow: Lang): Array<[PeriodUnit, string]> {
 }
 
 function allSymbols(): string[] {
-  const out: string[] = [...allCatalogSymbols().map((s) => s.code), ...SYMBOLS];
+  const out: string[] = allCatalogSymbols().map((s) => s.code);
   for (const g of watchlist.groups) for (const s of g.symbols) if (!out.includes(s)) out.push(s);
   for (const s of recentSymbols) if (!out.includes(s)) out.push(s);
   for (const p of panes) if (!out.includes(p.state.symbol)) out.push(p.state.symbol);
@@ -308,8 +307,9 @@ function allSymbols(): string[] {
 function refreshSymbolOptions(pane: Pane): void {
   const current = pane.symbolSelect.value;
   pane.symbolSelect.replaceChildren(...allSymbols().map((s) => {
-    const o = el("option", "", s);
+    const o = el("option", "", displayCode(s));
     o.value = s;
+    o.title = symbolName(s, lang);
     return o;
   }));
   pane.symbolSelect.value = current || pane.state.symbol;
@@ -317,7 +317,7 @@ function refreshSymbolOptions(pane: Pane): void {
 
 function refreshPaneHeader(pane: Pane, index: number): void {
   // Show the actual symbol by default; the pane number stays in the tooltip.
-  pane.nameEl.textContent = `${pane.state.symbol} · ${periodLabel(lang, pane.state.period)}`;
+  pane.nameEl.textContent = `${displayCode(pane.state.symbol)} · ${periodLabel(lang, pane.state.period)}`;
   pane.nameEl.title = t(lang, "pane", { n: index });
   pane.periodSelect.replaceChildren(
     ...PRESET_PERIODS.map((p) => {
@@ -565,7 +565,7 @@ function makeStarButton(symbol: string, cls: string): HTMLButtonElement {
 function makeWatchRow(symbol: string, group?: WatchGroupLike): HTMLElement {
   const row = el("div", `watch-symbol${activePane?.state.symbol === symbol ? " active" : ""}`);
   row.title = t(lang, "openChart", { symbol });
-  const code = el("span", "code", symbol);
+  const code = el("span", "code", displayCode(symbol));
   const name = el("span", "sname", symbolName(symbol, lang));
   row.append(code, name, makeStarButton(symbol, "fav-star"));
   if (group) {
@@ -710,8 +710,8 @@ function refreshMarketTabs(): void {
 
 function makeSearchRow(info: SymbolInfo): HTMLElement {
   const row = el("div", "search-row");
-  row.append(el("span", "scode", info.code), el("span", "sname", symbolName(info.code, lang)), el("span", "scat", categoryName(info.code)));
-  row.title = t(lang, "openChart", { symbol: info.code });
+  row.append(el("span", "scode", displayCode(info.code)), el("span", "sname", symbolName(info.code, lang)), el("span", "scat", categoryName(info.code)));
+  row.title = t(lang, "openChart", { symbol: displayCode(info.code) });
   row.append(makeStarButton(info.code, "search-btn"));
   const add = el("button", "search-btn", "+");
   add.title = t(lang, "titleAddToWatchlist");
@@ -870,7 +870,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   $("workspace").append(root);
 
   const state: PaneState = {
-    symbol: typeof initial?.symbol === "string" && initial.symbol.trim() ? initial.symbol.trim().toUpperCase() : "SPY",
+    symbol: typeof initial?.symbol === "string" && initial.symbol.trim() ? initial.symbol.trim().toUpperCase() : "600519",
     period: periodFromId(initial?.period?.id ?? "1d"),
     invert: initial?.invert ?? panes[0]?.state.invert ?? false,
     gapsOn: initial?.gapsOn ?? $<HTMLInputElement>("gaps-on").checked,
@@ -928,7 +928,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   pane.applyData = async () => {
     const seq = ++loadSeq;
     try {
-      const candles = await loadCandles(rawRows, pane.state.symbol, pane.state.period, pane.state.adjust, dataSource);
+      const candles = await loadCandles(pane.state.symbol, pane.state.period, pane.state.adjust, dataSource);
       if (seq !== loadSeq) return;
       pane.candles = candles;
       series.setData(candles);
@@ -1387,7 +1387,7 @@ function wireDataSource(): void {
     renderSearchResults();
     const msg = dataSource.provider === "eastmoney"
       ? "dataSourceEastmoney"
-      : dataSource.provider === "demo" ? "dataSourceDemo" : "dataSourceOK";
+      : "dataSourceOK";
     flash(t(lang, msg));
   };
 }
@@ -1435,7 +1435,7 @@ function wireShell(): void {
       : undefined,
   );
 
-  $("new-pane").onclick = () => { const p = createPane(); flash(`${p.nameEl.textContent} · ${t(lang, "symbol")}: ${p.state.symbol}`); };
+  $("new-pane").onclick = () => { const p = createPane(); flash(`${p.nameEl.textContent} · ${t(lang, "symbol")}: ${displayCode(p.state.symbol)}`); };
   const gapsToggle = $<HTMLInputElement>("gaps-on");
   const gapCountInput = $<HTMLInputElement>("gap-count");
   const applyGaps = () => {
@@ -1602,8 +1602,6 @@ async function main(): Promise<void> {
   const savedLang = localStorage.getItem("lwcd.lang");
   if (savedLang === "zh" || savedLang === "en") lang = savedLang;
   watchlist = loadWatchlist();
-  const csv = await (await fetch(`${import.meta.env.BASE_URL}SPY.csv`)).text();
-  rawRows = parseRawCsv(csv);
   wireShell();
   createPane();
   applyLanguage();

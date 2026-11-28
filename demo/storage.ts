@@ -28,6 +28,8 @@ export type WorkspaceSnapshot = {
   panes: PaneSnapshot[];
   watchlist?: Watchlist;
   dataSource?: DataSourceConfig;
+  /** Whether the last-close price line is drawn on each candlestick series. */
+  priceLine?: boolean;
 };
 
 export type WebDavConfig = { url: string; path: string; user: string; password: string };

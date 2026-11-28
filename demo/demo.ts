@@ -20,7 +20,8 @@ import {
 } from "./data";
 import { groupName, placementText, sectionName, systemLang, t, toolName, type Lang } from "./i18n";
 import { GapOverlay } from "./gaps";
-import { loadCandles, loadDataSource, saveDataSource, type DataSourceConfig } from "./provider";
+import { loadCandles, loadDataSource, normalizeDataSource, saveDataSource, type DataSourceConfig } from "./provider";
+import { EASTMONEY_MARKETS, fetchEastmoneyMarket, searchEastmoney, type EastmoneyMarket } from "./eastmoney";
 import {
   INDICATOR_META, MAX_MA_LINES,
   defaultIndicators, IndicatorLayer, normalizeIndicators, type IndicatorConfig,
@@ -33,7 +34,8 @@ import {
   saveWatchlist, toggleFavorite, type Watchlist,
 } from "./watchlist";
 import {
-  loadRecent, rememberSymbol, searchSymbols, symbolInfo, symbolName, SYMBOL_CATALOG,
+  allCatalogSymbols, loadRecent, rememberSymbol, rememberSymbols, searchSymbols,
+  symbolInfo, symbolName, type SymbolInfo,
 } from "./symbols";
 import {
   downloadSnapshot, loadWebDavConfig, parseSnapshot, saveWebDavConfig,
@@ -130,6 +132,10 @@ let groupBtns = new Map<string, HTMLElement>();
 const flyout = $("flyout");
 const contextMenu = $("context-menu");
 const tooltip = $("tooltip");
+const marketTabs = el("div", "market-tabs");
+const marketButtons = new Map<EastmoneyMarket, HTMLButtonElement>();
+let activeMarket: EastmoneyMarket | null = null;
+let searchSeq = 0;
 let openBtn: HTMLElement | null = null;
 
 function flash(text: string): void {
@@ -292,7 +298,7 @@ function unitOptions(langNow: Lang): Array<[PeriodUnit, string]> {
 }
 
 function allSymbols(): string[] {
-  const out: string[] = [...SYMBOL_CATALOG.map((s) => s.code), ...SYMBOLS];
+  const out: string[] = [...allCatalogSymbols().map((s) => s.code), ...SYMBOLS];
   for (const g of watchlist.groups) for (const s of g.symbols) if (!out.includes(s)) out.push(s);
   for (const s of recentSymbols) if (!out.includes(s)) out.push(s);
   for (const p of panes) if (!out.includes(p.state.symbol)) out.push(p.state.symbol);
@@ -690,35 +696,105 @@ function openGroupPicker(anchor: HTMLElement, symbol: string): void {
   picker.style.top = `${Math.max(4, Math.min(window.innerHeight - height - 4, rect.bottom + 4))}px`;
 }
 
+function refreshMarketTabs(): void {
+  marketButtons.clear();
+  marketTabs.replaceChildren();
+  for (const def of EASTMONEY_MARKETS) {
+    const b = el("button", `market-tab${activeMarket === def.id ? " active" : ""}`, t(lang, def.labelKey));
+    b.dataset.tip = t(lang, def.labelKey);
+    b.onclick = (e) => { e.stopPropagation(); void showMarketStocks(def.id); };
+    marketButtons.set(def.id, b);
+    marketTabs.append(b);
+  }
+}
+
+function makeSearchRow(info: SymbolInfo): HTMLElement {
+  const row = el("div", "search-row");
+  row.append(el("span", "scode", info.code), el("span", "sname", symbolName(info.code, lang)), el("span", "scat", categoryName(info.code)));
+  row.title = t(lang, "openChart", { symbol: info.code });
+  row.append(makeStarButton(info.code, "search-btn"));
+  const add = el("button", "search-btn", "+");
+  add.title = t(lang, "titleAddToWatchlist");
+  add.onclick = (e) => { e.stopPropagation(); openGroupPicker(add, info.code); };
+  row.append(add);
+  row.onclick = () => {
+    closeGroupPicker();
+    searchOpen = false;
+    activeMarket = null;
+    selectSymbol(info.code);
+    $("search-results").hidden = true;
+    $<HTMLInputElement>("symbol-search").blur();
+  };
+  return row;
+}
+
+async function showMarketStocks(market: EastmoneyMarket): Promise<void> {
+  const seq = ++searchSeq;
+  activeMarket = market;
+  searchOpen = true;
+  const box = $("search-results");
+  box.replaceChildren(marketTabs);
+  marketTabs.hidden = false;
+  for (const [id, b] of marketButtons) b.classList.toggle("active", id === market);
+  const def = EASTMONEY_MARKETS.find((m) => m.id === market)!;
+  box.append(el("div", "search-title", t(lang, def.labelKey)), el("div", "watch-empty search-loading", t(lang, "loading")));
+  box.hidden = false;
+  try {
+    const list = await fetchEastmoneyMarket(market);
+    if (seq !== searchSeq || activeMarket !== market) return;
+    rememberSymbols(list);
+    refreshAllHeaders();
+    renderWatchlist();
+    box.querySelector(".search-loading")?.remove();
+    if (!list.length) box.append(el("div", "watch-empty", t(lang, "searchEmpty")));
+    for (const info of list) box.append(makeSearchRow(info));
+  } catch (err) {
+    if (seq !== searchSeq) return;
+    const loading = box.querySelector(".search-loading");
+    if (loading) loading.textContent = t(lang, "searchFailed", { msg: (err as Error).message });
+  }
+}
+
 function renderSearchResults(): void {
+  const seq = ++searchSeq;
   const box = $("search-results");
   const input = $<HTMLInputElement>("symbol-search");
-  const query = input.value.trim();
-  if (!searchOpen || (!query && !recentSymbols.length)) {
+  if (!searchOpen) {
+    activeMarket = null;
     box.hidden = true;
     box.replaceChildren();
     return;
   }
-  box.replaceChildren();
-  const codes = query
-    ? searchSymbols(query).map((s) => s.code)
-    : recentSymbols.filter((s) => !watchlist.groups.some((g) => g.symbols.includes(s)));
+  const query = input.value.trim();
+  activeMarket = null;
+  box.replaceChildren(marketTabs);
+  marketTabs.hidden = dataSource.provider !== "eastmoney";
+  const local = query
+    ? searchSymbols(query)
+    : recentSymbols
+      .filter((s) => !watchlist.groups.some((g) => g.symbols.includes(s)))
+      .map((code) => symbolInfo(code) ?? ({ code, zh: code, en: code, category: "stock" } as SymbolInfo));
   box.append(el("div", "search-title", t(lang, query ? "searchResults" : "searchRecent")));
-  if (!codes.length) {
-    box.append(el("div", "watch-empty", t(lang, "searchEmpty")));
+  if (!local.length && !(query && dataSource.provider === "eastmoney")) {
+    box.append(el("div", "watch-empty", t(lang, query ? "searchEmpty" : "watchlistEmpty")));
   }
-  for (const code of codes) {
-    const row = el("div", "search-row");
-    row.append(el("span", "scode", code), el("span", "sname", symbolName(code, lang)), el("span", "scat", categoryName(code)));
-    row.title = t(lang, "openChart", { symbol: code });
-    const star = makeStarButton(code, "search-btn");
-    row.append(star);
-    const add = el("button", "search-btn", "+");
-    add.title = t(lang, "titleAddToWatchlist");
-    add.onclick = (e) => { e.stopPropagation(); openGroupPicker(add, code); };
-    row.append(add);
-    row.onclick = () => { closeGroupPicker(); searchOpen = false; selectSymbol(code); box.hidden = true; input.blur(); };
-    box.append(row);
+  for (const info of local) box.append(makeSearchRow(info));
+
+  if (query && dataSource.provider === "eastmoney") {
+    const loading = el("div", "watch-empty search-loading", t(lang, "searching"));
+    box.append(loading);
+    void searchEastmoney(query).then((found) => {
+      if (seq !== searchSeq || !searchOpen || input.value.trim() !== query) return;
+      rememberSymbols(found);
+      refreshAllHeaders();
+      const known = new Set(local.map((s) => s.code));
+      loading.remove();
+      for (const info of found) if (!known.has(info.code)) box.append(makeSearchRow(info));
+      if (!local.length && !found.length) box.append(el("div", "watch-empty", t(lang, "searchEmpty")));
+    }).catch((err: unknown) => {
+      if (seq !== searchSeq) return;
+      loading.textContent = t(lang, "searchFailed", { msg: (err as Error).message });
+    });
   }
   box.hidden = false;
 }
@@ -1028,7 +1104,10 @@ function restoreSnapshot(snapshot: WorkspaceSnapshot): void {
   localStorage.setItem("lwcd.lang", lang);
   watchlist = normalizeWatchlist(snapshot.watchlist);
   saveWatchlist(watchlist);
-  dataSource = { apiTemplate: snapshot.dataSource?.apiTemplate ?? "" };
+  dataSource = normalizeDataSource({
+    provider: snapshot.dataSource?.provider,
+    apiTemplate: snapshot.dataSource?.apiTemplate ?? "",
+  });
   saveDataSource(dataSource);
   savePriceLine(snapshot.priceLine === true);
   for (const p of snapshot.panes.slice(0, 8)) createPane(p);
@@ -1094,6 +1173,7 @@ function applyLanguage(): void {
   refreshKeyboardBtn();
   applyPriceLine();
   renderWatchlist();
+  refreshMarketTabs();
 }
 
 let stylePane: Pane | null = null;
@@ -1295,11 +1375,17 @@ function wireIndicators(): void {
 
 function wireDataSource(): void {
   const input = $<HTMLInputElement>("data-url");
+  const select = $<HTMLSelectElement>("data-provider");
+  select.value = dataSource.provider;
   $("data-apply").onclick = () => {
-    dataSource = { apiTemplate: input.value.trim() };
+    dataSource = normalizeDataSource({ provider: select.value, apiTemplate: input.value.trim() });
     saveDataSource(dataSource);
     for (const p of panes) void p.applyData();
-    flash(dataSource.apiTemplate ? t(lang, "dataSourceOK") : t(lang, "dataSourceOff"));
+    renderSearchResults();
+    const msg = dataSource.provider === "eastmoney"
+      ? "dataSourceEastmoney"
+      : dataSource.provider === "demo" ? "dataSourceDemo" : "dataSourceOK";
+    flash(t(lang, msg));
   };
 }
 
@@ -1312,6 +1398,7 @@ function wireShell(): void {
   const settingsDialog = $<HTMLDialogElement>("settings-dialog");
   $("settings-btn").onclick = () => {
     $<HTMLInputElement>("data-url").value = dataSource.apiTemplate;
+    $<HTMLSelectElement>("data-provider").value = dataSource.provider;
     const saved = loadWebDavConfig();
     $<HTMLInputElement>("dav-url").value = saved.url;
     $<HTMLInputElement>("dav-path").value = saved.path;

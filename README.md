@@ -42,12 +42,22 @@ volume-based tools, shapes, text and notes). List: [docs/TOOLS.md](docs/TOOLS.md
 > published package API is unchanged. WebDAV requires the server to allow
 > browser CORS.
 >
-> **Data source:** by default the workbench derives demo candles from the
-> bundled CSV. Click **Data source** in the toolbar and enter an HTTP template
-> such as `https://your-api.com/kline?symbol={symbol}&period={period}&adjust={adjust}`.
-> The endpoint must return `[{time,open,high,low,close}, ...]` with `time` as a
-> Unix timestamp in seconds; `demo/public/api-sample.json` is a tiny example.
-> Only `demo/provider.ts` needs changing to plug in another data vendor.
+> **Data source:** the default provider is East Money. Six-digit A-share codes
+> (600519, 000001, 300750 ...) load live OHLC and adjustment; the search panel
+> has one-click lists for Shanghai, Shenzhen and ChiNext, and name/code search
+> uses East Money suggestions. Other codes still use the bundled demo series.
+> In **Settings → Data source** you can switch to `Custom API` and enter an
+> HTTP template such as
+> `https://your-api.com/kline?symbol={symbol}&period={period}&adjust={adjust}`,
+> or force `Built-in demo data`. The custom endpoint must return
+> `[{time,open,high,low,close}, ...]` with `time` as a Unix timestamp in
+> seconds; `demo/public/api-sample.json` is a tiny example. Only
+> `demo/provider.ts` / `demo/eastmoney.ts` need changing to plug in another
+> vendor.
+>
+> The last-close price line is off by default; the top-bar **Close line**
+> button turns it on for every pane. The drawing selection bar appears only
+> after you explicitly click a line with the cursor tool, not after placement.
 
 > Version 0.2 breaks the 0.1 API: the tool classes of 0.1 are replaced by one
 > `DrawingManager` on a shared drawing core. See [CHANGELOG.md](CHANGELOG.md).

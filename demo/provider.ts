@@ -1,31 +1,45 @@
 /**
  * Data access point for the workbench.
  *
- * With no API template configured, candles come from the bundled CSV and are
- * derived deterministically. With a template configured, we fetch JSON from
- * the user's own endpoint and expect [{time,open,high,low,close}, ...] where
- * `time` is a Unix timestamp in seconds. This is intentionally one function:
- * to plug in another vendor, replace the fetch branch only.
+ * Three sources are supported:
+ *  - eastmoney (default): A-share codes (600519, 000001, 300750 ...) load real
+ *    OHLC from East Money; other codes fall back to the bundled demo series.
+ *  - custom: an HTTP template returns [{time,open,high,low,close}, ...] with
+ *    `time` in Unix seconds; {symbol}, {period} and {adjust} are substituted.
+ *  - demo: deterministic candles derived from the bundled SPY CSV.
+ * To plug in another vendor, only the custom fetch branch needs changing.
  */
 import type { Candle, PeriodSpec, RawCandle, AdjustMode } from "./data";
 import { makeCandles } from "./data";
+import { fetchEastmoneyCandles, isEastmoneySymbol } from "./eastmoney";
 
-export type DataSourceConfig = { apiTemplate: string };
+export type DataSourceProvider = "eastmoney" | "custom" | "demo";
+export type DataSourceConfig = { provider: DataSourceProvider; apiTemplate: string };
 
 const KEY = "lwcd.datasource";
+const PROVIDERS: DataSourceProvider[] = ["eastmoney", "custom", "demo"];
+
+export function normalizeDataSource(value: unknown): DataSourceConfig {
+  const raw = (value && typeof value === "object" ? value : {}) as Partial<DataSourceConfig>;
+  const apiTemplate = typeof raw.apiTemplate === "string" ? raw.apiTemplate : "";
+  const provider = PROVIDERS.includes(raw.provider as DataSourceProvider)
+    ? raw.provider as DataSourceProvider
+    : apiTemplate ? "custom" : "eastmoney";
+  return { provider, apiTemplate };
+}
 
 export function loadDataSource(): DataSourceConfig {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return { apiTemplate: "", ...JSON.parse(raw) };
+    if (raw) return normalizeDataSource(JSON.parse(raw));
   } catch {
     // Ignore bad local settings.
   }
-  return { apiTemplate: "" };
+  return normalizeDataSource({});
 }
 
 export function saveDataSource(config: DataSourceConfig): void {
-  localStorage.setItem(KEY, JSON.stringify(config));
+  localStorage.setItem(KEY, JSON.stringify(normalizeDataSource(config)));
 }
 
 function substitute(template: string, symbol: string, period: PeriodSpec, adjust: AdjustMode): string {
@@ -35,17 +49,13 @@ function substitute(template: string, symbol: string, period: PeriodSpec, adjust
     .replace(/\{adjust\}/g, encodeURIComponent(adjust));
 }
 
-export async function loadCandles(
-  rawRows: RawCandle[],
+async function loadCustom(
+  template: string,
   symbol: string,
   period: PeriodSpec,
   adjust: AdjustMode,
-  config: DataSourceConfig,
 ): Promise<Candle[]> {
-  const template = config.apiTemplate.trim();
-  if (!template) return makeCandles(rawRows, symbol, period, adjust);
-  const url = substitute(template, symbol, period, adjust);
-  const res = await fetch(url);
+  const res = await fetch(substitute(template, symbol, period, adjust));
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
   const rows: unknown = await res.json();
   if (!Array.isArray(rows)) throw new Error("Expected an array of OHLC rows");
@@ -62,4 +72,23 @@ export async function loadCandles(
     .sort((a, b) => Number(a.time) - Number(b.time));
   if (!candles.length) throw new Error("No valid OHLC rows returned");
   return candles;
+}
+
+export async function loadCandles(
+  rawRows: RawCandle[],
+  symbol: string,
+  period: PeriodSpec,
+  adjust: AdjustMode,
+  config: DataSourceConfig,
+): Promise<Candle[]> {
+  const { provider, apiTemplate } = normalizeDataSource(config);
+  if (provider === "custom") {
+    if (!apiTemplate) throw new Error("Custom data source has no URL template");
+    return loadCustom(apiTemplate, symbol, period, adjust);
+  }
+  if (provider === "eastmoney" && isEastmoneySymbol(symbol)) {
+    const rows = await fetchEastmoneyCandles(symbol, period, adjust);
+    return rows.slice(-1200).map((c) => ({ ...c, time: c.time as Candle["time"] }));
+  }
+  return makeCandles(rawRows, symbol, period, adjust);
 }

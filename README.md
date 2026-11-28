@@ -1,6 +1,7 @@
 # lightweight-charts-drawing
 
-**[Live Demo](https://deepentropy.github.io/lightweight-charts-drawing/)**
+**[Live Demo](https://deepentropy.github.io/lightweight-charts-drawing/)** ·
+**[Desktop downloads](https://github.com/SteveKazer/lightweight-charts-drawing/releases/tag/desktop-v1.0.0)** (Windows x86/x64/arm64, macOS x64/arm64/universal, Linux x64/arm64/armv7l)
 
 TradingView-style drawing tools for [lightweight-charts](https://github.com/tradingview/lightweight-charts) v5:
 87 tools with TradingView's factory defaults, labels, hit tests, placement

@@ -43,6 +43,21 @@ export function withHitTolerance<T>(tolerance: number, fn: () => T): T {
     hitSlop = prev;
   }
 }
+
+/**
+ * Like `withHitTolerance`, but allows a narrower slop than the default 6 px.
+ * Hosts that only show their toolbar on an exact click can use this to avoid
+ * selecting a line the user only came close to.
+ */
+export function withExactHitTolerance<T>(tolerance: number, fn: () => T): T {
+  const prev = hitSlop;
+  hitSlop = Number.isFinite(tolerance) ? Math.max(0, tolerance) : HIT_TOLERANCE;
+  try {
+    return fn();
+  } finally {
+    hitSlop = prev;
+  }
+}
 /** Half-extent of the bbox around a 1-point glyph (arrow-mark-up / -down,
  *  price-label) used both for rendered size and hit-testing. */
 export const GLYPH_HALF = 9;

@@ -907,6 +907,9 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     magnet: magnetOn ? magnetMode : "off",
     keyboard: !keyboardOff,
     touchHitTolerance: 16,
+    // Only an intentional click on the stroke selects it: a near miss must
+    // not leave the selection toolbar (with its delete button) hanging around.
+    mouseHitTolerance: 2,
     selectAfterPlacement: false,
   });
   dm.setStayInDrawingMode(keep);
@@ -1390,6 +1393,14 @@ function wireDataSource(): void {
 }
 
 function wireShell(): void {
+  // A click anywhere outside a chart (toolbar, side panel, dialog) dismisses
+  // every stale selection toolbar, including ones left by another pane.
+  document.addEventListener("pointerdown", (e) => {
+    const target = e.target as HTMLElement;
+    if (target.closest(".chart") || target.closest(".selbar") || target.closest(".editor")) return;
+    for (const pane of panes) if (pane.dm.selection().length) pane.dm.select([]);
+  });
+
   $("version").textContent = `v${VERSION}`;
   $("github").setAttribute("href", "https://github.com/SteveKazer/lightweight-charts-drawing");
   $("github").innerHTML = `${ICONS.github} GitHub`;

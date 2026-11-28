@@ -27,7 +27,7 @@ desktop/app/
 desktop/release/
 desktop/release-debug/
 desktop/asar-tmp/
-desktop/app-patched.asar/
+desktop/app-patched.asar
 
 # Claude
 .claude/

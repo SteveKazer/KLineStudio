@@ -62,6 +62,7 @@ export function buildNewDrawing(
       // path (enrichPositionPlacement) then sizes the box + default levels
       // from the chart, which buildNewDrawing has no coords for.
       return { kind, points: [pts[0], { ...pts[0] }] } as NewDrawing;
+    case "multi-channel":
     case "parallel-channel": {
       // Re-anchor the 3rd click to p0's time (TV `_convertLastPointTo3rdPoint`):
       // the offset point rides the first anchor, so later endpoint drags keep

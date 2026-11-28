@@ -62,6 +62,14 @@ async function main() {
   const dm = new DrawingManager(chart, series, { magnet: "off", keyboard: !keyboardOff, touchHitTolerance: 16 });
   Object.assign(window, { dm, chart, series, lwcd });
 
+  // ---- multi-channel N (fork feature): the number typed in the toolbar is
+  // injected into every new multi-channel drawing via the library's official
+  // default-style hook, so both the live preview and the placed tool use it.
+  const channelInput = $<HTMLInputElement>("channel-count");
+  lwcd.setDefaultStyleOverride((kind) =>
+    kind === "multi-channel" ? { channelCount: Math.max(1, Math.min(50, Number(channelInput.value) || 2)) } : undefined,
+  );
+
   $("version").textContent = `v${VERSION}`;
   $("github").innerHTML = ICONS.github;
   $("export").innerHTML = `${ICONS.download}Export`;

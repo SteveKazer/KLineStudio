@@ -27,6 +27,9 @@ button { font: inherit; color: inherit; }
 .btn:hover { background: var(--hover); }
 .btn svg { width: 22px; height: 22px; }
 .btn.icon { padding: 0 8px; }
+.chn-ctl { gap: 6px; white-space: nowrap; }
+.chn-ctl input { width: 52px; height: 26px; padding: 0 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--menu); color: var(--text); font: inherit; }
+.chn-ctl input:focus { outline: none; border-color: var(--accent); }
 
 #main { flex: 1; display: flex; min-height: 0; position: relative; }
 #rail { width: 52px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0; border-right: 4px solid #1a1a1a; overflow-y: auto; }

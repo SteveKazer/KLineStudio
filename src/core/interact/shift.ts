@@ -32,7 +32,7 @@ export const SNAP_45_KINDS = new Set<DrawingKind>([
 
 /** Kinds where only the SECOND placed point snaps (TV overrides
  *  `addPoint` / `setLastPoint`). */
-const SECOND_POINT_ONLY = new Set<DrawingKind>(["parallel-channel", "flat-top-bottom", "disjoint-channel"]);
+const SECOND_POINT_ONLY = new Set<DrawingKind>(["parallel-channel", "multi-channel", "flat-top-bottom", "disjoint-channel"]);
 
 type Bar = { i: number; time: Time; x: number };
 
@@ -238,6 +238,7 @@ export function shiftAnchorDrag(
       // Ends against each other; the 4 corners map to TV point 2 (vs point 1).
       if (idx === 0) return snapTo(pts[1]);
       return snapTo(pts[idx === 1 ? 0 : 1]);
+    case "multi-channel":
     case "parallel-channel": {
       // TV `_snapPointBeforeChange`: 0/1 against the other end, 2 against the
       // virtual point 3 (p1 + channel offset), 3 against point 2.

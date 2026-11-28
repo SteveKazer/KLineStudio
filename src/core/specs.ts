@@ -311,6 +311,19 @@ export const PARALLEL_CHANNEL_LEVEL_DEFAULTS: LevelDef[] = [-0.25, 0, 0.25, 0.5,
   style: i === 3 ? "dashed" : "solid",
 }));
 
+/** Multi-channel: N equal-width channels → N+1 parallel lines at coefficients
+ *  0, 1/N, …, 1 (N=2 gives three lines). Every line visible and solid. */
+export function multiChannelLevels(n: number): LevelDef[] {
+  const count = Math.max(1, Math.min(50, Math.round(n) || 2));
+  return Array.from({ length: count + 1 }, (_, i) => ({
+    coeff: i / count,
+    color: BLUE,
+    visible: true,
+    width: 2,
+    style: "solid" as const,
+  }));
+}
+
 /** Pitchfan: the pitchfork ladder, except the visible 0.5 ray is cyan. */
 export const PITCHFAN_LEVEL_DEFAULTS: LevelDef[] = PITCHFORK_LEVEL_DEFAULTS.map((l) =>
   l.coeff === 0.5 ? { ...l, color: SKY } : l,
@@ -439,6 +452,7 @@ export const OVERLAY_SPECS: Record<DrawingKind, OverlaySpec> = {
   triangle: { kind: "triangle", pointCount: 3, preview: "none", isBbox: false, defaults: { width: 2, color: "#089981", fillBackground: true, backgroundColor: "#089981", transparency: 80 } },
   // TV label factory: labelTextColor tv-blue-500, 14px, left, bottom.
   "parallel-channel": { kind: "parallel-channel", pointCount: 3, preview: "line", isBbox: false, defaults: { width: 2, levels: PARALLEL_CHANNEL_LEVEL_DEFAULTS, fillBackground: true, transparency: 80, textColor: BLUE, fontSize: 14, horzLabelsAlign: "left", vertLabelsAlign: "bottom" } },
+  "multi-channel": { kind: "multi-channel", pointCount: 3, preview: "line", isBbox: false, defaults: { width: 2, channelCount: 2, levels: multiChannelLevels(2), fillBackground: true, transparency: 85, textColor: BLUE, fontSize: 12, horzLabelsAlign: "left", vertLabelsAlign: "bottom" } },
   pitchfork: { kind: "pitchfork", pointCount: 3, preview: "line", isBbox: false, defaults: { color: "#f23645", width: 2, levels: PITCHFORK_LEVEL_DEFAULTS, fillBackground: true, transparency: 80 } },
   "trend-based-fib-extension": { kind: "trend-based-fib-extension", pointCount: 3, preview: "line", isBbox: false, defaults: { width: 2, levels: FIB_LEVEL_DEFAULTS, fillBackground: true, transparency: 80 } },
   // TV label factory: labelTextColor = the line colour, 14px, left, bottom.

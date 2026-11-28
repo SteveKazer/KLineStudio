@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added (fork)
+
+- `multi-channel` tool: N equal-width channels drawn as N+1 parallel lines
+  (`style.channelCount`, default 2 → three lines). Reuses the parallel channel's
+  3-click placement and 6 drag anchors (endpoints set direction, middle handle
+  sets channel width, lower edge moves the whole channel); hit tests see every
+  line. Demo gains a "Channels N" input that injects N through the standard
+  `setDefaultStyleOverride` hook before placement.
+
 ### Fixed
 
 - Level, grid and box tools (#40): a mouse press inside them no longer always grabs the drawing.

@@ -2,7 +2,7 @@
  * tools). Do not edit. */
 export type ToolEntry = { kind: string; title: string; placement: string };
 export type ToolGroup = { title: string; sections: { header: string | null; tools: ToolEntry[] }[] };
-export const TOOL_COUNT = 86;
+export const TOOL_COUNT = 87;
 export const TOOL_GROUPS: ToolGroup[] = [
   { title: "Trend tools", sections: [
     { header: "Lines", tools: [
@@ -18,6 +18,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
     ] },
     { header: "Channels", tools: [
       { kind: "parallel-channel", title: "Parallel channel", placement: "3 clicks" },
+      { kind: "multi-channel", title: "Multi-channel (N+1 lines)", placement: "3 clicks" },
       { kind: "regression-trend", title: "Regression trend", placement: "2 clicks" },
       { kind: "flat-top-bottom", title: "Flat top/bottom", placement: "3 clicks" },
       { kind: "disjoint-channel", title: "Disjoint channel", placement: "3 clicks" },

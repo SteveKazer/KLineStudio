@@ -124,6 +124,9 @@ export type DrawingStyle = {
   //    visible levels using `fillBackground`/`transparency` above. Unset →
   //    the kind's factory set (specs.ts defaults). ─────────────────────────
   levels?: LevelDef[];
+  /** Multi-channel: number of equal-width channels (N). The tool draws N+1
+   *  parallel lines at coefficients 0, 1/N, …, 1; unset → the spec default. */
+  channelCount?: number;
   /** Mirror the level ladder (TV `reverse`, fib retracement/extension). */
   reverse?: boolean;
   /** Fib retracement: label levels as percentages ("61.8%" instead of
@@ -494,6 +497,7 @@ export type DrawingKind =
   // 3-point
   | "triangle"
   | "parallel-channel"
+  | "multi-channel"
   | "pitchfork"
   | "schiff-pitchfork"
   | "modified-schiff-pitchfork"
@@ -684,6 +688,7 @@ type ThreePoint =
   | { kind: "pitchfan"; points: [DataPoint, DataPoint, DataPoint] }
   | { kind: "ellipse"; points: [DataPoint, DataPoint, DataPoint] }
   | { kind: "parallel-channel"; points: [DataPoint, DataPoint, DataPoint] }
+  | { kind: "multi-channel"; points: [DataPoint, DataPoint, DataPoint] }
   | { kind: "pitchfork"; points: [DataPoint, DataPoint, DataPoint] }
   | { kind: "trend-based-fib-extension"; points: [DataPoint, DataPoint, DataPoint] }
   | { kind: "trend-based-fib-time"; points: [DataPoint, DataPoint, DataPoint] }

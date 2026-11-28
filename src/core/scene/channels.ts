@@ -7,7 +7,7 @@ import type { Coords } from "../coords";
 import { labelOrDefault } from "../labels";
 import { fixedText } from "../numbers";
 import type { Drawing, DrawingStyle, LevelDef } from "../types";
-import { PARALLEL_CHANNEL_LEVEL_DEFAULTS } from "../specs";
+import { multiChannelLevels, PARALLEL_CHANNEL_LEVEL_DEFAULTS } from "../specs";
 import { tvTextLayout } from "../kinds/tv-text";
 import type { Scene, SceneItem } from "./types";
 import { channelLabelCutPoly, channelLabelItems, tvTextItems } from "./text";
@@ -26,6 +26,35 @@ export function parallelChannelAnchors(pts: Pt[]): { anchors: Pt[]; dy: number }
     anchors: [a, b, { x: a.x, y: a.y + dy }, { x: b.x, y: b.y + dy }, { x: mid.x, y: mid.y + dy }, mid],
     dy,
   };
+}
+
+/** Multi-channel: N equal-width channels => N+1 parallel lines. Geometry is
+ *  identical to the parallel channel (p0/p1 edge + p2 offset); only the level
+ *  ladder is generated from `style.channelCount` instead of a fixed set. */
+export function sceneMultiChannel(pts: Pt[], selected: boolean, s: DrawingStyle, w: number, h: number): Scene {
+  const [a, b] = pts;
+  const { anchors } = parallelChannelAnchors(pts);
+  // dy = vertical offset of the offset edge at p0; the ladder splits it into
+  // N equal bands (coeff 0..1), each line parallel to the p0-p1 edge.
+  const { dy } = parallelChannelAnchors(pts);
+  const levels = multiChannelLevels(s.channelCount ?? 2);
+  const big = (w + h) * 2;
+  const at = (coeff: number) => extendSeg({ x: a.x, y: a.y + dy * coeff }, { x: b.x, y: b.y + dy * coeff }, !!s.extendLeft, !!s.extendRight, big);
+  const fillO = levelFillOpacity(s);
+  const fill = s.backgroundColor ?? s.color;
+  const items: SceneItem[] = [];
+  levels.slice(1).forEach((hi, i) => {
+    const lo = at(levels[i].coeff);
+    const up = at(hi.coeff);
+    items.push({ t: "polygon", pts: [lo.l, lo.r, up.r, up.l], fill, fillOpacity: fillO, stroke: "transparent" });
+  });
+  for (const lvl of levels) {
+    const g = at(lvl.coeff);
+    items.push({ t: "hit", a: g.l, b: g.r, width: 12 });
+    items.push({ t: "line", a: g.l, b: g.r, stroke: lvl.color, strokeWidth: lvl.width ?? s.width, dash: levelDash(lvl, s) });
+  }
+  if (selected) items.push({ t: "anchors", pts: anchors, squares: SQUARE_ANCHORS.parallelChannel });
+  return items;
 }
 
 /** Disjoint channel (TV mirror model): edge 2 has the mirrored slope of edge

@@ -80,7 +80,7 @@ export function applyPositionDrag(
 
 export function applyParallelChannelDrag(state: DragState, cursor: Pt, coords: Coords): Drawing | null {
   const d = state.start;
-  if (d.kind !== "parallel-channel" || state.mode.hit !== "handle") return null;
+  if ((d.kind !== "parallel-channel" && d.kind !== "multi-channel") || state.mode.hit !== "handle") return null;
   const [aS, bS, cS] = state.startScreen;
   if (!aS || !bS || !cS) return null;
   const idx = state.mode.handleIndex;
@@ -246,6 +246,7 @@ function dragged(
       case "short-position":
         return applyPositionDrag(state, cursor, coords, snap);
       case "parallel-channel":
+      case "multi-channel":
         return applyParallelChannelDrag(state, cursor, coords);
       case "table":
         return applyTableDrag(state, cursor, coords);

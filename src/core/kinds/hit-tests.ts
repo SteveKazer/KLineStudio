@@ -26,7 +26,7 @@ import { glyphHitTest } from "./_glyph";
 import { rotatedRectCorners } from "../rotated-rect";
 import type { Drawing } from "../types";
 import { FIB_TREND_LINE_DEFAULT, GANN_ARC_DEFAULTS, GANN_FAN_DEFAULTS, GANN_LEVEL_DEFAULTS, TREND_FIB_TIME_LEVEL_DEFAULTS } from "../specs";
-import { FIB_CIRCLE_LEVEL_DEFAULTS, FIB_LEVEL_DEFAULTS, FIB_TIMEZONE_LEVEL_DEFAULTS, FIB_WEDGE_LEVEL_DEFAULTS, GANN_FAN_LEVEL_DEFAULTS, PARALLEL_CHANNEL_LEVEL_DEFAULTS, PITCHFORK_LEVEL_DEFAULTS, SPEED_ARC_LEVEL_DEFAULTS, SPEED_FAN_LEVEL_DEFAULTS } from "../specs";
+import { FIB_CIRCLE_LEVEL_DEFAULTS, FIB_LEVEL_DEFAULTS, FIB_TIMEZONE_LEVEL_DEFAULTS, FIB_WEDGE_LEVEL_DEFAULTS, GANN_FAN_LEVEL_DEFAULTS, multiChannelLevels, PARALLEL_CHANNEL_LEVEL_DEFAULTS, PITCHFORK_LEVEL_DEFAULTS, SPEED_ARC_LEVEL_DEFAULTS, SPEED_FAN_LEVEL_DEFAULTS } from "../specs";
 import type { Coords } from "../coords";
 import { withLabelContext } from "../labels";
 import { positionAnchors } from "./position";
@@ -414,7 +414,10 @@ function parallelChannelHit(drawing: Drawing, pts: Pt[], cursor: Pt, tol: number
   // extend flags) and, with the background on, the band between the first
   // and the last visible level (hittestOnBackground).
   const s = drawing.style;
-  const vis = (s.levels ?? PARALLEL_CHANNEL_LEVEL_DEFAULTS).filter((l) => l.visible);
+  // Multi-channel generates its equal-width ladder from channelCount so it
+  // always matches the scene after the user changes N.
+  const ladder = drawing.kind === "multi-channel" ? multiChannelLevels(s.channelCount ?? 2) : (s.levels ?? PARALLEL_CHANNEL_LEVEL_DEFAULTS);
+  const vis = ladder.filter((l) => l.visible);
   if (vis.length === 0) return null;
   const big = (width + height) * 2;
   for (const l of vis) {
@@ -1414,6 +1417,7 @@ function hitTestKindOf(
     case "highlighter":
       return freehandHit(pts, cursor, tol);
     case "parallel-channel":
+    case "multi-channel":
       return parallelChannelHit(drawing, pts, cursor, tol, width, height);
     case "disjoint-channel":
       return disjointChannelHit(drawing, pts, cursor, tol, width, height);

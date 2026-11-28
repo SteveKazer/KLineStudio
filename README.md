@@ -3,10 +3,17 @@
 **[Live Demo](https://deepentropy.github.io/lightweight-charts-drawing/)**
 
 TradingView-style drawing tools for [lightweight-charts](https://github.com/tradingview/lightweight-charts) v5:
-86 tools with TradingView's factory defaults, labels, hit tests, placement
+87 tools with TradingView's factory defaults, labels, hit tests, placement
 and anchor rules (trend lines, channels, pitchforks, Fibonacci and Gann
 tools, patterns, Elliott waves, cycles, forecasting and measuring tools,
 volume-based tools, shapes, text and notes). List: [docs/TOOLS.md](docs/TOOLS.md).
+
+> **Fork addition — multi-channel:** `multi-channel` draws N+1 equal-width
+> parallel lines from an input N (`style.channelCount`, default 2 → three
+> lines). Drag the two endpoints to set direction, the middle handle to change
+> channel width, the lower edge to move the whole channel. Set N in code via
+> `dm.add({ kind: "multi-channel", points, style: { channelCount: 5 } })`, or
+> with the demo's "Channels N" toolbar input.
 
 > Version 0.2 breaks the 0.1 API: the tool classes of 0.1 are replaced by one
 > `DrawingManager` on a shared drawing core. See [CHANGELOG.md](CHANGELOG.md).

@@ -229,6 +229,7 @@ export function replaceDrawingPoints(d: Drawing, points: DataPoint[]): Drawing {
       return { ...d, points: [points[0]] };
     case "triangle":
     case "parallel-channel":
+    case "multi-channel":
     case "pitchfork":
     case "schiff-pitchfork":
     case "modified-schiff-pitchfork":

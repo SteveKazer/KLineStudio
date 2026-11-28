@@ -3,7 +3,7 @@
 Generated from `OVERLAY_SPECS` (src/core/specs.ts) by test/skill-examples.test.ts. Do not edit:
 run `npx vitest run -u` after changing a spec.
 
-86 tools. **Placement**: clicks the user makes (`spec.pointCount`). **Points**: length of
+87 tools. **Placement**: clicks the user makes (`spec.pointCount`). **Points**: length of
 `drawing.points` once placed (`buildNewDrawing`); pass that many points to `add`. **Text**: the tool
 carries a `text` field and fires `textEdit`. **Defaults**: the tool's style on top of `DEFAULT_STYLE`
 (color #2962ff, width 1, lineStyle solid); arrays show their length (and visible entries).
@@ -55,6 +55,7 @@ carries a `text` field and fires `textEdit`. **Defaults**: the tool's style on t
 | `ghost-feed` | 2+ clicks, double-click to finish | = clicks |  | variance 50, transparency 50 |
 | `triangle` | 3 clicks | 3 |  | width 2, color #089981, fillBackground true, backgroundColor #089981, transparency 80 |
 | `parallel-channel` | 3 clicks | 3 |  | width 2, levels [7, 3 visible], fillBackground true, transparency 80, textColor #2962ff, fontSize 14, horzLabelsAlign left, vertLabelsAlign bottom |
+| `multi-channel` | 3 clicks | 3 |  | width 2, channelCount 2, levels [3], fillBackground true, transparency 85, textColor #2962ff, fontSize 12, horzLabelsAlign left, vertLabelsAlign bottom |
 | `pitchfork` | 3 clicks | 3 |  | color #f23645, width 2, levels [9, 2 visible], fillBackground true, transparency 80 |
 | `trend-based-fib-extension` | 3 clicks | 3 |  | width 2, levels [24, 11 visible], fillBackground true, transparency 80 |
 | `disjoint-channel` | 3 clicks | 3 |  | color #089981, width 2, fillBackground true, backgroundColor #089981, transparency 80, textColor #089981, fontSize 14, horzLabelsAlign left, vertLabelsAlign bottom, showPrices false, priceLabelTextColor #089981, priceLabelFontSize 12, leftEnd 0, rightEnd 0 |

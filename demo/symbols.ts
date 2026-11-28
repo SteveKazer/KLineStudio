@@ -1,14 +1,14 @@
 /**
  * Searchable symbol catalogue for the workbench.
  *
- * The demo has no market-data vendor: every catalogue code is rendered from
- * the bundled SPY CSV with a deterministic per-symbol factor. To use real
- * data, configure an HTTP template in Settings; {symbol} receives the code
- * shown here, so any vendor code can be searched and charted.
+ * A built-in catalogue covers stocks, futures, metals, forex and crypto.
+ * East Money results found during a session are merged in for names and
+ * categories. Without a live data source, demo candles are derived from the
+ * bundled SPY CSV; a custom HTTP template can serve any vendor code.
  */
 import type { Lang } from "./i18n";
 
-export type SymbolCategory = "stock" | "futures" | "spot" | "forex" | "crypto" | "index";
+export type SymbolCategory = "stock" | "futures" | "spot" | "forex" | "crypto" | "index" | "sh" | "sz" | "gem";
 
 export type SymbolInfo = {
   code: string;
@@ -29,10 +29,10 @@ export const SYMBOL_CATALOG: SymbolInfo[] = [
   { code: "GOOGL", zh: "谷歌", en: "Alphabet", category: "stock" },
   { code: "META", zh: "Meta", en: "Meta Platforms", category: "stock" },
   // A-shares
-  { code: "600519", zh: "贵州茅台", en: "Kweichow Moutai", category: "stock" },
-  { code: "000001", zh: "平安银行", en: "Ping An Bank", category: "stock" },
-  { code: "300750", zh: "宁德时代", en: "CATL", category: "stock" },
-  { code: "601318", zh: "中国平安", en: "Ping An Insurance", category: "stock" },
+  { code: "600519", zh: "贵州茅台", en: "Kweichow Moutai", category: "sh" },
+  { code: "000001", zh: "平安银行", en: "Ping An Bank", category: "sz" },
+  { code: "300750", zh: "宁德时代", en: "CATL", category: "gem" },
+  { code: "601318", zh: "中国平安", en: "Ping An Insurance", category: "sh" },
   // Hong Kong, China
   { code: "00700", zh: "腾讯控股", en: "Tencent", category: "stock" },
   { code: "09988", zh: "阿里巴巴", en: "Alibaba", category: "stock" },
@@ -61,10 +61,23 @@ export const SYMBOL_CATALOG: SymbolInfo[] = [
   { code: "HSI", zh: "恒生指数", en: "Hang Seng Index", category: "index" },
 ];
 
+/** Symbols returned by East Money in this session (names come from the vendor). */
+const remote = new Map<string, SymbolInfo>();
+
+export function rememberSymbols(list: readonly SymbolInfo[]): void {
+  for (const s of list) remote.set(s.code, s);
+}
+
+export function allCatalogSymbols(): SymbolInfo[] {
+  const codes = new Set(SYMBOL_CATALOG.map((s) => s.code));
+  return [...SYMBOL_CATALOG, ...[...remote.values()].filter((s) => !codes.has(s.code))];
+}
+
 const KEY = "lwcd.recent";
 
 export function symbolInfo(code: string): SymbolInfo | undefined {
-  return SYMBOL_CATALOG.find((s) => s.code === code.toUpperCase());
+  const upper = code.toUpperCase();
+  return remote.get(upper) ?? SYMBOL_CATALOG.find((s) => s.code === upper);
 }
 
 export function symbolName(code: string, lang: Lang): string {
@@ -77,11 +90,12 @@ export function searchSymbols(query: string): SymbolInfo[] {
   const raw = query.trim();
   const q = raw.toUpperCase();
   if (!q) return [];
-  const found = SYMBOL_CATALOG.filter((s) =>
+  const found = allCatalogSymbols().filter((s) =>
     s.code.includes(q) || s.zh.includes(raw) || s.en.toUpperCase().includes(q),
   ).slice(0, 30);
-  // Any code can be charted through a custom data API; keep a free-text entry.
-  if (!found.some((s) => s.code === q)) {
+  // Any code can be charted through a custom data API. Only code-like text
+  // becomes a free-text entry; names are resolved by the online search.
+  if (/^[A-Z0-9._-]+$/.test(q) && !found.some((s) => s.code === q)) {
     found.push({ code: q, zh: raw, en: raw, category: "stock" });
   }
   return found;

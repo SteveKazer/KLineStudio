@@ -4,6 +4,21 @@
 
 ### Added (fork)
 
+- East Money market data (`demo/eastmoney.ts`): default provider loads live
+  A-share OHLC for six-digit codes, with Shanghai / Shenzhen / ChiNext lists in
+  the search panel and JSONP name suggestions. Settings can switch between
+  East Money, a custom HTTP template and the bundled demo series
+  (`demo/provider.ts`). Price scales autoscale from each symbol's own candles.
+- Top-bar **Close line** switch shows the last close price line and label on
+  every pane; off by default and saved in snapshots / local preferences.
+
+### Fixed (fork)
+
+- The drawing selection bar no longer appears just because a tool placed a
+  line. `DrawingManager` gained `selectAfterPlacement` (default `true` for
+  library compatibility); the demo sets it to `false` and clears the selection
+  when a drawing tool is armed. An explicit click still selects the line.
+
 - Workbench symbol search: a catalogue covering stocks, futures, spot metals,
   forex, crypto and indices, with zh/en names, recent picks, star-to-favourite
   and add-to-group from the result row. Any free-text code is kept as a result

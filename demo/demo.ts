@@ -60,6 +60,7 @@ type Pane = {
   indicatorLayer: IndicatorLayer;
   srLayer: SupportResistanceLayer;
   state: PaneState;
+  drawingsBySymbol: Map<string, unknown[]>;
   candles: Candle[];
   symbolSelect: HTMLSelectElement;
   periodSelect: HTMLSelectElement;
@@ -99,6 +100,9 @@ const collapsedGroups = new Set<string>();
 let magnetMode: Exclude<MagnetMode, "off"> = "weak";
 let magnetOn = false;
 let keep = false;
+let channelCount = 2;
+let sidebarCollapsed = false;
+let peekTimer = 0;
 
 let note = "";
 let noteTimer = 0;
@@ -320,6 +324,13 @@ function buildRail(): void {
   const arm = (kind: string): void => {
     closeFlyout();
     if (!activePane) return;
+    if (kind === "multi-channel") {
+      const raw = window.prompt(t(lang, "channelPrompt"), String(channelCount));
+      if (raw == null) return;
+      const n = Math.floor(Number(raw));
+      if (!Number.isFinite(n)) return;
+      channelCount = Math.max(1, Math.min(50, n));
+    }
     activePane.dm.setTool(kind as DrawingKind);
     const entry = TOOLS.get(kind);
     if (entry) flash(`${toolName(lang, entry.title)} · ${placementText(lang, entry.placement)} · ${t(lang, "clickHint")}`);
@@ -455,13 +466,25 @@ function refreshSelbar(pane: Pane): void {
   selbar.append(del);
 }
 
-function selectSymbol(symbol: string): void {
-  if (!panes.length) createPane();
-  const pane = activePane ?? panes[0];
+/** Drawings belong to one symbol only: park the current symbol's lines and
+ *  restore the ones saved for the symbol being opened. */
+function setPaneSymbol(pane: Pane, symbol: string): void {
+  if (symbol === pane.state.symbol) return;
+  pane.drawingsBySymbol.set(pane.state.symbol, JSON.parse(pane.dm.exportJSON()) as unknown[]);
   pane.state.symbol = symbol;
+  pane.dm.cancelPending();
+  pane.dm.importJSON(pane.drawingsBySymbol.get(symbol) ?? []);
+  pane.dm.setDrawingsVisible(true);
   refreshSymbolOptions(pane);
   pane.symbolSelect.value = symbol;
   void pane.applyData();
+  refreshCount();
+}
+
+function selectSymbol(symbol: string): void {
+  if (!panes.length) createPane({ symbol });
+  const pane = activePane ?? panes[0];
+  setPaneSymbol(pane, symbol);
   setActivePane(pane);
   renderWatchlist();
 }
@@ -578,8 +601,15 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     adjust: ADJUST_MODES.includes(initial?.adjust as AdjustMode) ? initial!.adjust as AdjustMode : "none",
     indicators: normalizeIndicators(initial?.indicators ?? defaultIndicators()),
     srOn: initial?.srOn ?? $<HTMLInputElement>("sr-on").checked,
-    srCount: Math.max(1, Math.min(5, initial?.srCount ?? 3)),
+    srCount: Math.max(1, Math.min(3, initial?.srCount ?? 3)),
   };
+  const drawingsBySymbol = new Map<string, unknown[]>();
+  if (initial?.drawings?.length) drawingsBySymbol.set(state.symbol, initial.drawings);
+  if (initial?.drawingsBySymbol) {
+    for (const [symbol, drawings] of Object.entries(initial.drawingsBySymbol)) {
+      if (Array.isArray(drawings)) drawingsBySymbol.set(symbol, drawings);
+    }
+  }
   symbolSelect.value = state.symbol;
 
   const chart = createChart(chartEl, {
@@ -603,7 +633,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
 
   const pane = {
     id: initial?.id ?? `pane-${Date.now().toString(36)}-${panes.length}`,
-    root, chartWrap, chart, series, dm, gapOverlay, indicatorLayer, srLayer, state, candles: [] as Candle[],
+    root, chartWrap, chart, series, dm, gapOverlay, indicatorLayer, srLayer, state, drawingsBySymbol, candles: [] as Candle[],
     symbolSelect, periodSelect, customWrap, customNum, customUnit, applyBtn, nameEl, selbar, editor,
   } as unknown as Pane;
 
@@ -642,14 +672,20 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     indicators: pane.state.indicators,
     srOn: pane.state.srOn,
     srCount: pane.state.srCount,
-    drawings: JSON.parse(dm.exportJSON()) as unknown[],
+    drawings: (() => {
+      const list = JSON.parse(dm.exportJSON()) as unknown[];
+      pane.drawingsBySymbol.set(pane.state.symbol, list);
+      return list;
+    })(),
+    drawingsBySymbol: Object.fromEntries(pane.drawingsBySymbol),
   });
 
-  if (initial?.drawings?.length) {
-    try { dm.importJSON(initial.drawings); } catch { /* Ignore bad snapshot drawings. */ }
+  const savedDrawings = drawingsBySymbol.get(state.symbol);
+  if (savedDrawings?.length) {
+    try { dm.importJSON(savedDrawings); } catch { /* Ignore bad snapshot drawings. */ }
   }
 
-  symbolSelect.onchange = () => { pane.state.symbol = symbolSelect.value; void pane.applyData(); setActivePane(pane); renderWatchlist(); };
+  symbolSelect.onchange = () => { setPaneSymbol(pane, symbolSelect.value); setActivePane(pane); renderWatchlist(); };
   periodSelect.onchange = () => {
     pane.state.period = periodSelect.value === "custom"
       ? customPeriod(Number(customNum.value) || 5, customUnit.value as PeriodUnit)
@@ -741,8 +777,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   return pane;
 }
 
-function destroyPane(pane: Pane, force = false): void {
-  if (!force && panes.length <= 1) { flash(t(lang, "defaultHint")); return; }
+function destroyPane(pane: Pane): void {
   pane.gapOverlay.destroy();
   pane.srLayer.destroy();
   pane.indicatorLayer.destroy();
@@ -754,7 +789,10 @@ function destroyPane(pane: Pane, force = false): void {
   if (activePane === pane) {
     const next = panes[Math.max(0, i - 1)] ?? panes[0];
     if (next) setActivePane(next);
-    else activePane = null;
+    else {
+      activePane = null;
+      Object.assign(window, { dm: undefined, chart: undefined, series: undefined, gapOverlay: undefined });
+    }
   }
   refreshAllHeaders();
 }
@@ -772,7 +810,7 @@ function buildSnapshot(): WorkspaceSnapshot {
 }
 
 function restoreSnapshot(snapshot: WorkspaceSnapshot): void {
-  while (panes.length) destroyPane(panes[panes.length - 1], true);
+  while (panes.length) destroyPane(panes[panes.length - 1]);
   lang = snapshot.language === "en" ? "en" : "zh";
   localStorage.setItem("lwcd.lang", lang);
   watchlist = normalizeWatchlist(snapshot.watchlist);
@@ -801,23 +839,20 @@ function applyLanguage(): void {
     node.dataset.tip = text;
   }
   $<HTMLSelectElement>("language").value = lang;
-  $("tools-link").textContent = t(lang, "tools");
-  $("npm-link").textContent = "npm";
   $("export").innerHTML = `${ICONS.download}${t(lang, "export")}`;
   $("import").innerHTML = `${ICONS.upload}${t(lang, "import")}`;
-  $("webdav").textContent = t(lang, "webdav");
   $("new-pane").textContent = t(lang, "newPane");
   $("indicator-btn").textContent = t(lang, "indicators");
-  $("data-btn").textContent = t(lang, "dataSource");
   $("dav-upload").textContent = t(lang, "save");
   $("dav-download").textContent = t(lang, "load");
-  $("dav-cancel").textContent = t(lang, "cancel");
   $("ind-apply").textContent = t(lang, "saveSettings");
   $("ind-reset").textContent = t(lang, "reset");
   $("ind-cancel").textContent = t(lang, "cancel");
   $("data-apply").textContent = t(lang, "saveSettings");
-  $("data-cancel").textContent = t(lang, "cancel");
-  for (const id of ["new-pane", "export", "import", "webdav", "indicator-btn", "data-btn", "fullscreen"]) {
+  $("settings-close").textContent = t(lang, "settingsClose");
+  $("workspace").dataset.empty = t(lang, "noPaneHint");
+  $("side-toggle").textContent = sidebarCollapsed ? "›" : "«";
+  for (const id of ["new-pane", "export", "import", "settings-btn", "indicator-btn", "fullscreen"]) {
     const node = $(id);
     node.dataset.tip = node.title || node.textContent || "";
   }
@@ -868,14 +903,10 @@ function wireIndicators(): void {
 }
 
 function wireDataSource(): void {
-  const dialog = $<HTMLDialogElement>("data-dialog");
   const input = $<HTMLInputElement>("data-url");
-  $("data-btn").onclick = () => { input.value = dataSource.apiTemplate; dialog.showModal(); };
-  $("data-cancel").onclick = () => dialog.close();
   $("data-apply").onclick = () => {
     dataSource = { apiTemplate: input.value.trim() };
     saveDataSource(dataSource);
-    dialog.close();
     for (const p of panes) void p.applyData();
     flash(dataSource.apiTemplate ? t(lang, "dataSourceOK") : t(lang, "dataSourceOff"));
   };
@@ -883,9 +914,21 @@ function wireDataSource(): void {
 
 function wireShell(): void {
   $("version").textContent = `v${VERSION}`;
-  $("github").innerHTML = ICONS.github;
-  $("tools-link").setAttribute("href", "https://github.com/deepentropy/lightweight-charts-drawing/blob/main/docs/TOOLS.md");
-  $("npm-link").setAttribute("href", "https://www.npmjs.com/package/lightweight-charts-drawing");
+  $("github").setAttribute("href", "https://github.com/SteveKazer/lightweight-charts-drawing");
+  $("github").innerHTML = `${ICONS.github} GitHub`;
+  $("contact").setAttribute("href", "https://github.com/SteveKazer/lightweight-charts-drawing/issues");
+
+  const settingsDialog = $<HTMLDialogElement>("settings-dialog");
+  $("settings-btn").onclick = () => {
+    $<HTMLInputElement>("data-url").value = dataSource.apiTemplate;
+    const saved = loadWebDavConfig();
+    $<HTMLInputElement>("dav-url").value = saved.url;
+    $<HTMLInputElement>("dav-path").value = saved.path;
+    $<HTMLInputElement>("dav-user").value = saved.user;
+    $<HTMLInputElement>("dav-password").value = saved.password;
+    settingsDialog.showModal();
+  };
+  $("settings-close").onclick = () => settingsDialog.close();
 
   const keyboardToggle = $<HTMLInputElement>("keyboard-off");
   keyboardToggle.checked = new URLSearchParams(location.search).get("keyboard") === "off";
@@ -896,10 +939,11 @@ function wireShell(): void {
     location.assign(url.toString());
   });
 
-  const channelInput = $<HTMLInputElement>("channel-count");
+  // The channel count is asked when the multi-channel tool is selected, not
+  // kept in the top bar.
   lwcd.setDefaultStyleOverride((kind) =>
     kind === "multi-channel"
-      ? { ...lwcd.factoryStyleFor(kind), channelCount: Math.max(1, Math.min(50, Number(channelInput.value) || 2)) }
+      ? { ...lwcd.factoryStyleFor(kind), channelCount }
       : undefined,
   );
 
@@ -917,7 +961,7 @@ function wireShell(): void {
   const srToggle = $<HTMLInputElement>("sr-on");
   const srCountInput = $<HTMLInputElement>("sr-count");
   const applySR = () => {
-    const count = Math.max(1, Math.min(5, Number(srCountInput.value) || 3));
+    const count = Math.max(1, Math.min(3, Number(srCountInput.value) || 3));
     srCountInput.value = String(count);
     for (const p of panes) { p.state.srOn = srToggle.checked; p.state.srCount = count; p.applySR(); }
   };
@@ -926,6 +970,7 @@ function wireShell(): void {
 
   const invertBtn = $("invert");
   invertBtn.onclick = () => {
+    if (!panes.length) return;
     const next = !panes[0].state.invert;
     invertBtn.classList.toggle("active", next);
     for (const p of panes) { p.state.invert = next; p.applyInvert(); }
@@ -977,6 +1022,26 @@ function wireShell(): void {
     renderWatchlist();
   };
 
+  const main = $("main");
+  const sidebar = $("sidebar");
+  const edge = $("sidebar-edge");
+  const peek = (on: boolean) => main.classList.toggle("side-peek", on);
+  $("side-toggle").onclick = () => {
+    sidebarCollapsed = !sidebarCollapsed;
+    main.classList.toggle("side-collapsed", sidebarCollapsed);
+    peek(false);
+    $("side-toggle").textContent = sidebarCollapsed ? "›" : "«";
+  };
+  const endPeek = () => {
+    if (!sidebarCollapsed) return;
+    clearTimeout(peekTimer);
+    peekTimer = window.setTimeout(() => peek(false), 180);
+  };
+  edge.addEventListener("pointerenter", () => { clearTimeout(peekTimer); peek(true); });
+  edge.addEventListener("pointerleave", endPeek);
+  sidebar.addEventListener("pointerenter", () => { if (sidebarCollapsed) { clearTimeout(peekTimer); peek(true); } });
+  sidebar.addEventListener("pointerleave", endPeek);
+
   document.addEventListener("pointerdown", (e) => {
     const target = e.target as HTMLElement;
     if (!contextMenu.hidden && !contextMenu.contains(target)) hideContextMenu();
@@ -1009,33 +1074,23 @@ function railHover(): void {
 }
 
 function wireWebDav(): void {
-  const dialog = $<HTMLDialogElement>("webdav-dialog");
   const url = $<HTMLInputElement>("dav-url");
   const path = $<HTMLInputElement>("dav-path");
   const user = $<HTMLInputElement>("dav-user");
   const password = $<HTMLInputElement>("dav-password");
   const config = () => ({ url: url.value.trim(), path: path.value.trim(), user: user.value, password: password.value });
 
-  $("webdav").onclick = () => {
-    const saved = loadWebDavConfig();
-    url.value = saved.url;
-    path.value = saved.path;
-    user.value = saved.user;
-    password.value = saved.password;
-    dialog.showModal();
-  };
-  $("dav-cancel").onclick = () => dialog.close();
   $("dav-upload").onclick = async () => {
     const cfg = config();
     saveWebDavConfig(cfg);
-    try { await webDavPut(cfg, buildSnapshot()); dialog.close(); flash(t(lang, "webdavSaved")); }
+    try { await webDavPut(cfg, buildSnapshot()); $<HTMLDialogElement>("settings-dialog").close(); flash(t(lang, "webdavSaved")); }
     catch (err) { flash(t(lang, "webdavFailed", { msg: (err as Error).message })); }
   };
   $("dav-download").onclick = async () => {
     const cfg = config();
     if (!cfg.url || !cfg.path) { flash(t(lang, "webdavMissing")); return; }
     saveWebDavConfig(cfg);
-    try { restoreSnapshot(await webDavGet(cfg)); dialog.close(); flash(t(lang, "webdavLoaded")); }
+    try { restoreSnapshot(await webDavGet(cfg)); $<HTMLDialogElement>("settings-dialog").close(); flash(t(lang, "webdavLoaded")); }
     catch (err) { flash(t(lang, "webdavFailed", { msg: (err as Error).message })); }
   };
 }

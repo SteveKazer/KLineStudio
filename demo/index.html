@@ -8,18 +8,15 @@
 </head>
 <body>
   <header id="top">
-    <div class="brand">
-      <span class="name" data-i18n="brand"></span>
-      <span id="version" class="badge"></span>
-    </div>
     <button id="new-pane" class="btn" data-i18n-title="titleNewPane"><span data-i18n="newPane"></span></button>
-    <label class="btn chn-ctl" data-i18n-title="titleChannels">
-      <span data-i18n="channelsN"></span><input type="number" id="channel-count" min="1" max="50" value="2" />
-    </label>
-    <label class="btn" data-i18n-title="titleGaps"><input type="checkbox" id="gaps-on" checked /><span data-i18n="gaps"></span></label>
-    <label class="btn chn-ctl" data-i18n-title="titleGapCount"><span data-i18n="gapCount"></span><input type="number" id="gap-count" min="1" max="3" value="3" /></label>
-    <label class="btn" data-i18n-title="titleSupport"><input type="checkbox" id="sr-on" checked /><span data-i18n="supportResistance"></span></label>
-    <label class="btn chn-ctl" data-i18n-title="titleSupport"><span data-i18n="srCount"></span><input type="number" id="sr-count" min="1" max="5" value="3" /></label>
+    <div class="ctl-group" data-i18n-title="titleGaps">
+      <label class="btn"><input type="checkbox" id="gaps-on" checked /><span data-i18n="gaps"></span></label>
+      <label class="btn chn-ctl" data-i18n-title="titleGapCount"><span data-i18n="gapCount"></span><input type="number" id="gap-count" min="1" max="3" value="3" /></label>
+    </div>
+    <div class="ctl-group" data-i18n-title="titleSupport">
+      <label class="btn"><input type="checkbox" id="sr-on" checked /><span data-i18n="supportResistance"></span></label>
+      <label class="btn chn-ctl" data-i18n-title="titleSrCount"><span data-i18n="srCount"></span><input type="number" id="sr-count" min="1" max="3" value="3" /></label>
+    </div>
     <button id="indicator-btn" class="btn" data-i18n-title="titleIndicators"><span data-i18n="indicators"></span></button>
     <label class="btn chn-ctl" data-i18n-title="titleAdjust"><span data-i18n="adjust"></span><select id="adjust-select">
       <option value="none" data-i18n="adjustNone"></option>
@@ -29,22 +26,15 @@
     <button id="invert" class="btn" data-i18n-title="titleInvert"><span data-i18n="invert"></span></button>
     <button id="fullscreen" class="btn" data-i18n-title="titleFullscreen"></button>
     <div class="spacer"></div>
-    <button id="data-btn" class="btn" data-i18n-title="titleDataSource"><span data-i18n="dataSource"></span></button>
-    <label class="btn" data-i18n-title="titleLanguage"><span data-i18n="language"></span><select id="language"><option value="zh">中文</option><option value="en">English</option></select></label>
-    <label class="btn" data-i18n-title="titleKeyboard"><input type="checkbox" id="keyboard-off" /><span data-i18n="keyboardOff"></span></label>
-    <button id="export" class="btn" data-i18n-title="titleExport"></button>
-    <button id="import" class="btn" data-i18n-title="titleImport"></button>
-    <button id="webdav" class="btn" data-i18n-title="titleWebdav"></button>
+    <button id="settings-btn" class="btn" data-i18n-title="titleSettings"><span data-i18n="settings"></span></button>
     <input type="file" id="workspaceFile" accept="application/json,.json" hidden />
-    <a class="btn link" id="tools-link" target="_blank" rel="noopener"></a>
-    <a class="btn link" id="npm-link" target="_blank" rel="noopener"></a>
-    <a id="github" class="btn link icon" href="https://github.com/SteveKazer/lightweight-charts-drawing" target="_blank" rel="noopener" data-i18n-title="titleGithub"></a>
   </header>
   <div id="main">
     <aside id="sidebar">
-      <div class="side-head"><span data-i18n="watchlist"></span><button id="add-group" title="" data-i18n-title="addGroup">+</button></div>
+      <div class="side-head"><span data-i18n="watchlist"></span><button id="add-group" title="" data-i18n-title="addGroup">+</button><button id="side-toggle" title="" data-i18n-title="collapseSidebar">«</button></div>
       <div id="watchlist"></div>
     </aside>
+    <div id="sidebar-edge" title="" data-i18n-title="expandSidebar"></div>
     <nav id="rail" aria-label="Drawing tools"></nav>
     <div id="workspace"></div>
     <div id="flyout" role="menu" hidden></div>
@@ -57,20 +47,6 @@
     <span id="hint-extra"></span>
     <span id="count"></span>
   </footer>
-
-  <dialog id="webdav-dialog">
-    <h3 data-i18n="webdav"></h3>
-    <p class="dialog-note" data-i18n="webdavTitle"></p>
-    <label><span data-i18n="url"></span><input id="dav-url" type="url" placeholder="https://dav.example.com" /></label>
-    <label><span data-i18n="path"></span><input id="dav-path" type="text" placeholder="kline/workbench.json" /></label>
-    <label><span data-i18n="username"></span><input id="dav-user" type="text" autocomplete="username" /></label>
-    <label><span data-i18n="password"></span><input id="dav-password" type="password" autocomplete="current-password" /></label>
-    <div class="dialog-actions">
-      <button id="dav-upload" class="btn primary"></button>
-      <button id="dav-download" class="btn"></button>
-      <button id="dav-cancel" class="btn"></button>
-    </div>
-  </dialog>
 
   <dialog id="indicator-dialog">
     <h3 data-i18n="indicatorSettings"></h3>
@@ -87,14 +63,43 @@
     </div>
   </dialog>
 
-  <dialog id="data-dialog">
-    <h3 data-i18n="dataSourceTitle"></h3>
-    <p class="dialog-note" data-i18n="dataSourceTip"></p>
-    <label class="data-row"><span data-i18n="url"></span><input id="data-url" type="text" spellcheck="false" /></label>
-    <div class="dialog-actions">
+  <dialog id="settings-dialog">
+    <h3 data-i18n="settings"></h3>
+    <section class="settings-section">
+      <h4 data-i18n="general"></h4>
+      <label class="setting-row"><span data-i18n="language"></span><select id="language"><option value="zh">中文</option><option value="en">English</option></select></label>
+      <label class="setting-row"><span data-i18n="keyboardOff"></span><input type="checkbox" id="keyboard-off" /></label>
+    </section>
+    <section class="settings-section">
+      <h4 data-i18n="dataSource"></h4>
+      <p class="dialog-note" data-i18n="dataSourceTip"></p>
+      <label class="data-row"><span data-i18n="url"></span><input id="data-url" type="text" spellcheck="false" /></label>
       <button id="data-apply" class="btn primary"></button>
-      <button id="data-cancel" class="btn"></button>
-    </div>
+    </section>
+    <section class="settings-section">
+      <h4>WebDAV</h4>
+      <p class="dialog-note" data-i18n="webdavTitle"></p>
+      <label class="data-row"><span data-i18n="url"></span><input id="dav-url" type="url" placeholder="https://dav.example.com" /></label>
+      <label class="data-row"><span data-i18n="path"></span><input id="dav-path" type="text" placeholder="kline/workbench.json" /></label>
+      <label class="data-row"><span data-i18n="username"></span><input id="dav-user" type="text" autocomplete="username" /></label>
+      <label class="data-row"><span data-i18n="password"></span><input id="dav-password" type="password" autocomplete="current-password" /></label>
+      <div class="dialog-actions">
+        <button id="dav-upload" class="btn"></button>
+        <button id="dav-download" class="btn"></button>
+      </div>
+    </section>
+    <section class="settings-section">
+      <h4 data-i18n="workspace"></h4>
+      <div class="dialog-actions">
+        <button id="export" class="btn"></button>
+        <button id="import" class="btn"></button>
+      </div>
+    </section>
+    <section class="settings-section">
+      <h4 data-i18n="about"></h4>
+      <div class="setting-links"><a id="github" target="_blank" rel="noopener" data-i18n-title="titleGithub">GitHub</a><a id="contact" target="_blank" rel="noopener" data-i18n-title="titleContact"><span data-i18n="contact"></span></a><span id="version" class="badge"></span></div>
+    </section>
+    <div class="dialog-actions"><button id="settings-close" class="btn"></button></div>
   </dialog>
   <script type="module" src="./demo.ts"></script>
 </body>

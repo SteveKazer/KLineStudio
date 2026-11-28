@@ -32,19 +32,30 @@ export function computeSupportResistance(candles: Candle[], max: number, lang: L
   }
   const ranked = clusters
     .map((c) => ({ price: c.sum / c.count, touches: c.count, distance: Math.abs(c.sum / c.count - last) }))
-    .sort((a, b) => b.touches - a.touches || a.distance - b.distance)
-    .slice(0, Math.max(1, Math.min(5, max)));
-  let up = 0;
-  let down = 0;
-  return ranked.map((r) => {
-    const resistance = r.price > last;
-    const n = resistance ? ++up : ++down;
-    return {
-      price: r.price,
-      resistance,
-      label: resistance ? t(lang, "resistance", { n }) : t(lang, "support", { n }),
-    };
-  });
+    .sort((a, b) => b.touches - a.touches || a.distance - b.distance);
+  // Pocket-metal style: keep a fixed number of resistance levels above the
+  // last close and the same number of support levels below it. When swing
+  // clusters are not enough, fill with the nearest traded high/low.
+  const perSide = Math.max(1, Math.min(3, max));
+  const above = ranked.filter((r) => r.price > last).slice(0, perSide);
+  const below = ranked.filter((r) => r.price <= last).slice(0, perSide);
+  const fill = (list: typeof ranked, prices: number[]) => {
+    for (const price of prices) {
+      if (list.length >= perSide) break;
+      if (list.some((r) => Math.abs(r.price - price) <= tolerance)) continue;
+      list.push({ price, touches: 0, distance: Math.abs(price - last) });
+    }
+  };
+  fill(above, [...new Set(candles.map((c) => Number(c.high)))].filter((p) => p > last).sort((a, b) => a - b));
+  fill(below, [...new Set(candles.map((c) => Number(c.low)))].filter((p) => p <= last).sort((a, b) => b - a));
+  above.sort((a, b) => a.price - b.price);
+  below.sort((a, b) => b.price - a.price);
+  const label = (list: typeof ranked, resistance: boolean) => list.map((r, i) => ({
+    price: r.price,
+    resistance,
+    label: t(lang, resistance ? "resistance" : "support", { n: i + 1 }),
+  }));
+  return [...label(above, true), ...label(below, false)];
 }
 
 export class SupportResistanceLayer {

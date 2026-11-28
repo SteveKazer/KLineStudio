@@ -18,12 +18,21 @@
   (version 1 snapshots still import). All controls, titles, tool names, group
   names and hints follow the system language; emoji and image insertion were
   removed from the workbench toolbar.
+- Workbench UI follow-up: drawings are stored per symbol (`drawingsBySymbol` in
+  snapshots); volume/MACD/KDJ/RSI occupy dedicated bottom bands instead of
+  overlapping the candles; support/resistance shows up to three levels per side
+  with nearest high/low fallback. The top bar keeps only common controls —
+  language, data source, WebDAV, import/export, GitHub, contact and keyboard
+  options moved into Settings. The watchlist can be collapsed and revealed by
+  hovering the left edge. Every pane can be closed; clicking a watchlist symbol
+  then opens a default pane. The multi-channel count is entered when the tool
+  is selected instead of in the top bar.
 - `multi-channel` tool: N equal-width channels drawn as N+1 parallel lines
   (`style.channelCount`, default 2 → three lines). Reuses the parallel channel's
   3-click placement and 6 drag anchors (endpoints set direction, middle handle
   sets channel width, lower edge moves the whole channel); hit tests see every
-  line. Demo gains a "Channels N" input that injects N through the standard
-  `setDefaultStyleOverride` hook before placement.
+  line. The demo asks for N when the tool is selected and injects it through
+  the standard `setDefaultStyleOverride` hook before placement.
 
 ### Fixed
 

@@ -116,6 +116,9 @@ export class IndicatorLayer {
 
   update(candles: Candle[], config: IndicatorConfig): void {
     this.clear();
+    if (!config.volume.enabled && !config.macd.enabled && !config.kdj.enabled && !config.rsi.enabled) {
+      this.chart.priceScale("right").applyOptions({ scaleMargins: { top: 0.1, bottom: 0.1 } });
+    }
     if (!candles.length) return;
     const closes = candles.map((c) => Number(c.close));
     const times = candles.map((c) => c.time);
@@ -133,10 +136,15 @@ export class IndicatorLayer {
     const subScales: string[] = [];
     const slot = (id: string) => { subScales.push(id); return id; };
     // A price scale only exists once a series with that id has been added.
+    // Each sub-indicator gets an equal slice at the bottom; the main K-line
+    // scale must stop above them, otherwise candles and sub-charts overlap.
     const setMargins = (id: string) => {
       const i = subScales.indexOf(id);
-      const top = 0.78 - i * 0.18;
-      this.chart.priceScale(id).applyOptions({ scaleMargins: { top, bottom: 0.86 - top } });
+      const n = subScales.length;
+      const bottom = 0.03 + i * 0.14;
+      const top = 1 - 0.03 - (i + 1) * 0.14;
+      this.chart.priceScale(id).applyOptions({ scaleMargins: { top, bottom } });
+      this.chart.priceScale("right").applyOptions({ scaleMargins: { top: 0.08, bottom: Math.min(0.75, 0.03 + n * 0.14) } });
     };
 
     if (config.ma.enabled) {

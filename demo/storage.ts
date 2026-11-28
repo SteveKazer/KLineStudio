@@ -16,6 +16,8 @@ export type PaneSnapshot = {
   srOn?: boolean;
   srCount?: number;
   drawings: unknown[];
+  /** Drawings kept per symbol so switching symbols never mixes lines. */
+  drawingsBySymbol?: Record<string, unknown[]>;
 };
 
 export type WorkspaceSnapshot = {

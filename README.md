@@ -23,9 +23,13 @@ volume-based tools, shapes, text and notes). List: [docs/TOOLS.md](docs/TOOLS.md
 > backward price adjustment with hover explanations, watchlists with groups
 > (click a symbol to load its chart), tool hover/click explanations, complete
 > zh/en UI (system language by default), a fullscreen layout, full workspace
-> JSON import/export and WebDAV sync. The emoji and image-insert tools are
-> hidden in this workbench. The workbench lives in `demo/`; the published
-> package API is unchanged. WebDAV requires the server to allow browser CORS.
+> JSON import/export and WebDAV sync. Drawings are kept per symbol; sub-chart
+> indicators never overlap the candles. Three resistance and three support
+> levels are shown by default. Less-used controls live in Settings; the
+> watchlist folds away and reappears when the left edge is hovered. The emoji
+> and image-insert tools are hidden in this workbench. The workbench lives in
+> `demo/`; the published package API is unchanged. WebDAV requires the server
+> to allow browser CORS.
 >
 > **Data source:** by default the workbench derives demo candles from the
 > bundled CSV. Click **Data source** in the toolbar and enter an HTTP template

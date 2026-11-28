@@ -1,7 +1,6 @@
 /**
- * Symbol metadata from the live data source only. The old bundled catalogue
- * (and its simulated candles) is gone: codes and names come from East Money
- * search / market lists and are remembered for the current session.
+ * Three built-in A-share indices plus symbols returned by an aggregated
+ * East Money search. There is no other bundled catalogue and no demo data.
  */
 import type { Lang } from "./i18n";
 
@@ -17,7 +16,14 @@ export type SymbolInfo = {
   category: SymbolCategory;
 };
 
-/** Symbols returned by East Money in this session (names come from the vendor). */
+/** The only built-in symbols: the three A-share indices. */
+export const CORE_SYMBOLS: readonly SymbolInfo[] = [
+  { code: "1.000001", display: "000001", zh: "上证指数", en: "SSE Composite Index", category: "index" },
+  { code: "0.399001", display: "399001", zh: "深证成指", en: "SZSE Component Index", category: "index" },
+  { code: "0.399006", display: "399006", zh: "创业板指", en: "ChiNext Index", category: "index" },
+];
+
+/** Symbols returned by an aggregated East Money search in this session. */
 const remote = new Map<string, SymbolInfo>();
 
 function normalize(code: string): string {
@@ -35,14 +41,22 @@ export function resetSymbolsForTest(): void {
   remote.clear();
 }
 
+/** Core indices first, then symbols seen in an aggregated search. */
 export function allCatalogSymbols(): SymbolInfo[] {
-  return [...remote.values()];
+  return [...CORE_SYMBOLS, ...remote.values()];
+}
+
+/** The only symbols offered in the pane selector: three indices + the user's
+ *  favourites, recents and open panes (added by the caller). */
+export function coreSymbols(): SymbolInfo[] {
+  return [...CORE_SYMBOLS];
 }
 
 const KEY = "lwcd.recent";
 
 export function symbolInfo(code: string): SymbolInfo | undefined {
-  return remote.get(normalize(code));
+  const key = normalize(code);
+  return CORE_SYMBOLS.find((s) => normalize(s.code) === key || (s.display ?? "").toUpperCase() === key) ?? remote.get(key);
 }
 
 /** The short code for display (the internal symbol keeps its market prefix). */

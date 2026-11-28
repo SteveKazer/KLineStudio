@@ -21,7 +21,7 @@ import {
 import { groupName, placementText, sectionName, systemLang, t, toolName, type Lang } from "./i18n";
 import { GapOverlay } from "./gaps";
 import { loadCandles, loadDataSource, normalizeDataSource, saveDataSource, type DataSourceConfig } from "./provider";
-import { EASTMONEY_MARKETS, fetchEastmoneyMarket, searchEastmoney, type EastmoneyMarket } from "./eastmoney";
+import { resolveEastmoneySymbol, searchEastmoney } from "./eastmoney";
 import {
   INDICATOR_META, MAX_MA_LINES,
   defaultIndicators, IndicatorLayer, normalizeIndicators, type IndicatorConfig,
@@ -30,11 +30,11 @@ import { applyStyleToDrawings, effectiveStyle, isChannelKind, type StylePatch } 
 import { makeLabelFormatter } from "./labels";
 import { SupportResistanceLayer } from "./support-resistance";
 import {
-  addToGroup, defaultWatchlist, isFavorite, loadWatchlist, newId, normalizeWatchlist,
+  defaultWatchlist, isFavorite, loadWatchlist, normalizeWatchlist,
   saveWatchlist, toggleFavorite, type Watchlist,
 } from "./watchlist";
 import {
-  allCatalogSymbols, displayCode, loadRecent, rememberSymbol, rememberSymbols,
+  coreSymbols, displayCode, loadRecent, rememberSymbol, rememberSymbols,
   searchSymbols, symbolInfo, symbolName, type SymbolInfo,
 } from "./symbols";
 import {
@@ -82,6 +82,8 @@ type Pane = {
   customUnit: HTMLSelectElement;
   applyBtn: HTMLButtonElement;
   nameEl: HTMLElement;
+  chartNameEl: HTMLElement;
+  chartStar: HTMLButtonElement;
   selbar: HTMLElement;
   editor: HTMLTextAreaElement;
   applyData: () => Promise<void>;
@@ -109,7 +111,6 @@ const panes: Pane[] = [];
 let watchlist: Watchlist = defaultWatchlist();
 let recentSymbols: string[] = loadRecent();
 let dataSource: DataSourceConfig = loadDataSource();
-const collapsedGroups = new Set<string>();
 
 let magnetMode: Exclude<MagnetMode, "off"> = "weak";
 let magnetOn = false;
@@ -131,9 +132,6 @@ let groupBtns = new Map<string, HTMLElement>();
 const flyout = $("flyout");
 const contextMenu = $("context-menu");
 const tooltip = $("tooltip");
-const marketTabs = el("div", "market-tabs");
-const marketButtons = new Map<EastmoneyMarket, HTMLButtonElement>();
-let activeMarket: EastmoneyMarket | null = null;
 let searchSeq = 0;
 let openBtn: HTMLElement | null = null;
 
@@ -253,13 +251,15 @@ function openContextMenu(x: number, y: number, pane: Pane): void {
       }
       hideContextMenu();
     }));
-    contextMenu.append(flyItem(t(lang, "remove"), "Del", t(lang, "remove"), () => {
+    const del = flyItem(t(lang, "remove"), "Del", t(lang, "remove"), () => {
       for (const id of ids) {
         const d = pane.dm.get(id);
         if (d && !d.locked) pane.dm.remove(id);
       }
       hideContextMenu();
-    }));
+    });
+    del.classList.add("danger");
+    contextMenu.append(del);
   }
   contextMenu.hidden = false;
   contextMenu.style.left = `${Math.min(x, window.innerWidth - contextMenu.offsetWidth - 8)}px`;
@@ -268,6 +268,9 @@ function openContextMenu(x: number, y: number, pane: Pane): void {
 
 function setActivePane(pane: Pane): void {
   if (activePane === pane) { refreshAdjustHint(); return; }
+  // Only the active pane may keep a selection: another pane's toolbar would
+  // otherwise linger above the chart the user is now looking at.
+  for (const other of panes) if (other !== pane && other.dm.selection().length) other.dm.select([]);
   activePane?.root.classList.remove("active");
   activePane = pane;
   pane.root.classList.add("active");
@@ -297,7 +300,7 @@ function unitOptions(langNow: Lang): Array<[PeriodUnit, string]> {
 }
 
 function allSymbols(): string[] {
-  const out: string[] = allCatalogSymbols().map((s) => s.code);
+  const out: string[] = coreSymbols().map((s) => s.code);
   for (const g of watchlist.groups) for (const s of g.symbols) if (!out.includes(s)) out.push(s);
   for (const s of recentSymbols) if (!out.includes(s)) out.push(s);
   for (const p of panes) if (!out.includes(p.state.symbol)) out.push(p.state.symbol);
@@ -307,18 +310,32 @@ function allSymbols(): string[] {
 function refreshSymbolOptions(pane: Pane): void {
   const current = pane.symbolSelect.value;
   pane.symbolSelect.replaceChildren(...allSymbols().map((s) => {
-    const o = el("option", "", displayCode(s));
+    const name = symbolName(s, lang);
+    const o = el("option", "", displayCode(s) === name ? displayCode(s) : `${displayCode(s)} ${name}`);
     o.value = s;
-    o.title = symbolName(s, lang);
+    o.title = name;
     return o;
   }));
   pane.symbolSelect.value = current || pane.state.symbol;
+}
+
+/** The full symbol name and the favorite toggle live at the chart's top-right. */
+function refreshChartMeta(pane: Pane): void {
+  const name = symbolName(pane.state.symbol, lang);
+  const full = displayCode(pane.state.symbol) === name ? name : `${name} (${displayCode(pane.state.symbol)})`;
+  pane.chartNameEl.textContent = full;
+  pane.chartNameEl.title = full;
+  const fav = isFavorite(watchlist, pane.state.symbol);
+  pane.chartStar.textContent = fav ? "★" : "☆";
+  pane.chartStar.classList.toggle("on", fav);
+  pane.chartStar.title = t(lang, fav ? "titleUnfavorite" : "titleFavorite");
 }
 
 function refreshPaneHeader(pane: Pane, index: number): void {
   // Show the actual symbol by default; the pane number stays in the tooltip.
   pane.nameEl.textContent = `${displayCode(pane.state.symbol)} · ${periodLabel(lang, pane.state.period)}`;
   pane.nameEl.title = t(lang, "pane", { n: index });
+  refreshChartMeta(pane);
   pane.periodSelect.replaceChildren(
     ...PRESET_PERIODS.map((p) => {
       const o = el("option", "", periodLabel(lang, p));
@@ -496,7 +513,13 @@ function applyPriceLine(): void {
 
 function refreshSelbar(pane: Pane): void {
   const { selbar, dm } = pane;
-  const ds = dm.selection().map((id) => dm.get(id)).filter((d): d is Drawing => !!d);
+  // The toolbar has exactly one source of truth: the line's selected state.
+  // Hidden or removed lines cannot keep it alive.
+  const ds = dm.selection().map((id) => dm.get(id)).filter((d): d is Drawing => !!d && !d.hidden);
+  if (ds.length !== dm.selection().length) {
+    dm.select(ds.map((d) => d.id));
+    return;
+  }
   selbar.hidden = ds.length === 0;
   if (!ds.length) return;
   selbar.replaceChildren();
@@ -530,6 +553,7 @@ function setPaneSymbol(pane: Pane, symbol: string): void {
   pane.drawingsBySymbol.set(pane.state.symbol, JSON.parse(pane.dm.exportJSON()) as unknown[]);
   pane.state.symbol = symbol;
   pane.dm.cancelPending();
+  if (pane.dm.selection().length) pane.dm.select([]);
   pane.dm.importJSON(pane.drawingsBySymbol.get(symbol) ?? []);
   pane.dm.setDrawingsVisible(true);
   refreshSymbolOptions(pane);
@@ -562,89 +586,23 @@ function makeStarButton(symbol: string, cls: string): HTMLButtonElement {
   return star;
 }
 
-function makeWatchRow(symbol: string, group?: WatchGroupLike): HTMLElement {
+function makeWatchRow(symbol: string): HTMLElement {
   const row = el("div", `watch-symbol${activePane?.state.symbol === symbol ? " active" : ""}`);
   row.title = t(lang, "openChart", { symbol });
-  const code = el("span", "code", displayCode(symbol));
-  const name = el("span", "sname", symbolName(symbol, lang));
-  row.append(code, name, makeStarButton(symbol, "fav-star"));
-  if (group) {
-    const del = el("button", "del", "×");
-    del.title = t(lang, "removeSymbol");
-    del.onclick = (e) => {
-      e.stopPropagation();
-      if (!window.confirm(t(lang, "confirmRemoveSymbol", { symbol }))) return;
-      group.symbols = group.symbols.filter((s) => s !== symbol);
-      saveWatchlist(watchlist);
-      renderWatchlist();
-      refreshAllHeaders();
-    };
-    row.append(del);
-  }
+  row.append(el("span", "code", displayCode(symbol)), el("span", "sname", symbolName(symbol, lang)), makeStarButton(symbol, "fav-star"));
   row.onclick = () => selectSymbol(symbol);
   return row;
 }
 
-type WatchGroupLike = { symbols: string[] };
-
 function renderWatchlist(): void {
   const root = $("watchlist");
   root.replaceChildren();
+  const box = el("div", "watch-group fav-head");
+  box.append(el("div", "watch-head", `★ ${t(lang, "indexGroup")}`));
   const favorites = watchlist.favorites ?? [];
-  if (favorites.length) {
-    const box = el("div", "watch-group fav-head");
-    box.append(el("div", "watch-head", `★ ${t(lang, "favorites")}`));
-    for (const symbol of favorites) box.append(makeWatchRow(symbol));
-    root.append(box);
-  }
-  for (const group of watchlist.groups) {
-    const box = el("div", "watch-group");
-    const head = el("div", "watch-head");
-    const collapsed = collapsedGroups.has(group.id);
-    head.append(el("span", "caret", collapsed ? "▶" : "▼"), el("span", "gname", group.name));
-    const add = el("button", "gbtn", "+");
-    add.title = t(lang, "addSymbol");
-    add.onclick = (e) => {
-      e.stopPropagation();
-      const symbol = window.prompt(t(lang, "symbolPrompt"))?.trim().toUpperCase();
-      if (!symbol) return;
-      if (!group.symbols.includes(symbol)) group.symbols.push(symbol);
-      saveWatchlist(watchlist);
-      refreshAllHeaders();
-      renderWatchlist();
-    };
-    const rename = el("button", "gbtn", "✎");
-    rename.title = t(lang, "renameGroup");
-    rename.onclick = (e) => {
-      e.stopPropagation();
-      const name = window.prompt(t(lang, "renameGroupPrompt"), group.name)?.trim();
-      if (!name) return;
-      group.name = name;
-      saveWatchlist(watchlist);
-      renderWatchlist();
-    };
-    const remove = el("button", "gbtn", "×");
-    remove.title = t(lang, "removeGroup");
-    remove.onclick = (e) => {
-      e.stopPropagation();
-      if (!window.confirm(t(lang, "confirmRemoveGroup", { name: group.name }))) return;
-      watchlist.groups = watchlist.groups.filter((g) => g.id !== group.id);
-      saveWatchlist(watchlist);
-      renderWatchlist();
-      refreshAllHeaders();
-    };
-    head.append(add, rename, remove);
-    head.onclick = () => {
-      if (collapsed) collapsedGroups.delete(group.id); else collapsedGroups.add(group.id);
-      renderWatchlist();
-    };
-    box.append(head);
-    if (!collapsed) {
-      if (!group.symbols.length) box.append(el("div", "watch-empty", t(lang, "watchlistEmpty")));
-      for (const symbol of group.symbols) box.append(makeWatchRow(symbol, group));
-    }
-    root.append(box);
-  }
+  if (!favorites.length) box.append(el("div", "watch-empty", t(lang, "watchlistEmpty")));
+  for (const symbol of favorites) box.append(makeWatchRow(symbol));
+  root.append(box);
 }
 
 function categoryName(code: string): string {
@@ -657,70 +615,14 @@ function closeGroupPicker(): void {
   $("group-picker").hidden = true;
 }
 
-function openGroupPicker(anchor: HTMLElement, symbol: string): void {
-  const picker = $("group-picker");
-  picker.replaceChildren(el("div", "search-title", `${t(lang, "chooseGroup")} · ${symbol}`));
-  for (const group of watchlist.groups) {
-    const item = el("button", "fly-item", `${group.name}${group.symbols.includes(symbol) ? " ✓" : ""}`);
-    item.onclick = (e) => {
-      e.stopPropagation();
-      const added = addToGroup(watchlist, group.id, symbol);
-      closeGroupPicker();
-      refreshAllHeaders();
-      renderWatchlist();
-      renderSearchResults();
-      flash(t(lang, added ? "addedToGroup" : "alreadyInGroup", { name: group.name }));
-    };
-    picker.append(item);
-  }
-  const create = el("button", "fly-item", t(lang, "newGroupShort"));
-  create.onclick = (e) => {
-    e.stopPropagation();
-    const name = window.prompt(t(lang, "newGroupPrompt"))?.trim();
-    if (!name) return;
-    const group = { id: newId("g"), name, symbols: [symbol] };
-    watchlist.groups.push(group);
-    saveWatchlist(watchlist);
-    closeGroupPicker();
-    refreshAllHeaders();
-    renderWatchlist();
-    renderSearchResults();
-    flash(t(lang, "addedToGroup", { name }));
-  };
-  picker.append(create);
-  const rect = anchor.getBoundingClientRect();
-  picker.hidden = false;
-  const width = picker.offsetWidth || 180;
-  const height = picker.offsetHeight || 180;
-  picker.style.left = `${Math.max(4, Math.min(window.innerWidth - width - 4, rect.left))}px`;
-  picker.style.top = `${Math.max(4, Math.min(window.innerHeight - height - 4, rect.bottom + 4))}px`;
-}
-
-function refreshMarketTabs(): void {
-  marketButtons.clear();
-  marketTabs.replaceChildren();
-  for (const def of EASTMONEY_MARKETS) {
-    const b = el("button", `market-tab${activeMarket === def.id ? " active" : ""}`, t(lang, def.labelKey));
-    b.dataset.tip = t(lang, def.labelKey);
-    b.onclick = (e) => { e.stopPropagation(); void showMarketStocks(def.id); };
-    marketButtons.set(def.id, b);
-    marketTabs.append(b);
-  }
-}
-
 function makeSearchRow(info: SymbolInfo): HTMLElement {
   const row = el("div", "search-row");
   row.append(el("span", "scode", displayCode(info.code)), el("span", "sname", symbolName(info.code, lang)), el("span", "scat", categoryName(info.code)));
   row.title = t(lang, "openChart", { symbol: displayCode(info.code) });
   row.append(makeStarButton(info.code, "search-btn"));
-  const add = el("button", "search-btn", "+");
-  add.title = t(lang, "titleAddToWatchlist");
-  add.onclick = (e) => { e.stopPropagation(); openGroupPicker(add, info.code); };
-  row.append(add);
   row.onclick = () => {
     closeGroupPicker();
     searchOpen = false;
-    activeMarket = null;
     selectSymbol(info.code);
     $("search-results").hidden = true;
     $<HTMLInputElement>("symbol-search").blur();
@@ -728,52 +630,23 @@ function makeSearchRow(info: SymbolInfo): HTMLElement {
   return row;
 }
 
-async function showMarketStocks(market: EastmoneyMarket): Promise<void> {
-  const seq = ++searchSeq;
-  activeMarket = market;
-  searchOpen = true;
-  const box = $("search-results");
-  box.replaceChildren(marketTabs);
-  marketTabs.hidden = false;
-  for (const [id, b] of marketButtons) b.classList.toggle("active", id === market);
-  const def = EASTMONEY_MARKETS.find((m) => m.id === market)!;
-  box.append(el("div", "search-title", t(lang, def.labelKey)), el("div", "watch-empty search-loading", t(lang, "loading")));
-  box.hidden = false;
-  try {
-    const list = await fetchEastmoneyMarket(market);
-    if (seq !== searchSeq || activeMarket !== market) return;
-    rememberSymbols(list);
-    refreshAllHeaders();
-    renderWatchlist();
-    box.querySelector(".search-loading")?.remove();
-    if (!list.length) box.append(el("div", "watch-empty", t(lang, "searchEmpty")));
-    for (const info of list) box.append(makeSearchRow(info));
-  } catch (err) {
-    if (seq !== searchSeq) return;
-    const loading = box.querySelector(".search-loading");
-    if (loading) loading.textContent = t(lang, "searchFailed", { msg: (err as Error).message });
-  }
-}
-
+/** One aggregated query over every market — no board / market tabs. */
 function renderSearchResults(): void {
   const seq = ++searchSeq;
   const box = $("search-results");
   const input = $<HTMLInputElement>("symbol-search");
   if (!searchOpen) {
-    activeMarket = null;
     box.hidden = true;
     box.replaceChildren();
     return;
   }
   const query = input.value.trim();
-  activeMarket = null;
-  box.replaceChildren(marketTabs);
-  marketTabs.hidden = dataSource.provider !== "eastmoney";
   const local = query
     ? searchSymbols(query)
-    : recentSymbols
-      .filter((s) => !watchlist.groups.some((g) => g.symbols.includes(s)))
+    : [...recentSymbols, ...(watchlist.favorites ?? [])]
+      .filter((s, i, all) => all.indexOf(s) === i)
       .map((code) => symbolInfo(code) ?? ({ code, zh: code, en: code, category: "stock" } as SymbolInfo));
+  box.replaceChildren();
   box.append(el("div", "search-title", t(lang, query ? "searchResults" : "searchRecent")));
   if (!local.length && !(query && dataSource.provider === "eastmoney")) {
     box.append(el("div", "watch-empty", t(lang, query ? "searchEmpty" : "watchlistEmpty")));
@@ -813,13 +686,21 @@ function wireSymbolSearch(): void {
       input.blur();
     }
     if (e.key === "Enter") {
-      const first = searchSymbols(input.value)[0];
-      if (first) {
+      const q = input.value.trim();
+      if (!q) return;
+      const open = (code: string) => {
         searchOpen = false;
         input.value = "";
-        selectSymbol(first.code);
+        selectSymbol(code);
         $("search-results").hidden = true;
         input.blur();
+      };
+      const first = searchSymbols(q)[0];
+      if (first) open(first.code);
+      else if (dataSource.provider === "eastmoney") {
+        void resolveEastmoneySymbol(q).then((code) => {
+          if (code) open(code); else flash(t(lang, "searchEmpty"));
+        }).catch(() => flash(t(lang, "searchEmpty")));
       }
     }
   });
@@ -860,17 +741,21 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   const chartWrap = el("div", "pane-chart");
   const chartEl = el("div", "chart");
   const gapLayer = el("div", "gap-layer");
+  const chartMeta = el("div", "chart-meta");
+  const chartNameEl = el("span", "chart-name");
+  const chartStar = el("button", "chart-star", "☆");
+  chartMeta.append(chartNameEl, chartStar);
   const selbar = el("div", "selbar");
   selbar.hidden = true;
   const editor = el("textarea", "editor");
   editor.hidden = true;
   editor.spellcheck = false;
-  chartWrap.append(chartEl, gapLayer, selbar, editor);
+  chartWrap.append(chartEl, gapLayer, chartMeta, selbar, editor);
   root.append(header, chartWrap);
   $("workspace").append(root);
 
   const state: PaneState = {
-    symbol: typeof initial?.symbol === "string" && initial.symbol.trim() ? initial.symbol.trim().toUpperCase() : "600519",
+    symbol: typeof initial?.symbol === "string" && initial.symbol.trim() ? initial.symbol.trim().toUpperCase() : "1.000001",
     period: periodFromId(initial?.period?.id ?? "1d"),
     invert: initial?.invert ?? panes[0]?.state.invert ?? false,
     gapsOn: initial?.gapsOn ?? $<HTMLInputElement>("gaps-on").checked,
@@ -921,7 +806,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   const pane = {
     id: initial?.id ?? `pane-${Date.now().toString(36)}-${panes.length}`,
     root, chartWrap, chart, series, dm, gapOverlay, indicatorLayer, srLayer, state, drawingsBySymbol, candles: [] as Candle[],
-    symbolSelect, periodSelect, customWrap, customNum, customUnit, applyBtn, nameEl, selbar, editor,
+    symbolSelect, periodSelect, customWrap, customNum, customUnit, applyBtn, nameEl, chartNameEl, chartStar, selbar, editor,
   } as unknown as Pane;
 
   let loadSeq = 0;
@@ -932,10 +817,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
       if (seq !== loadSeq) return;
       pane.candles = candles;
       series.setData(candles);
-      // Each symbol has its own price range. Reset the autoscale so the right
-      // axis ticks are recomputed from the newly loaded candles, not kept from
-      // the previously viewed symbol.
-      series.priceScale().applyOptions({ autoSize: true });
+      // Each symbol has its own price range; setData recomputes the axis scale.
       const from = Math.max(0, candles.length - 160);
       chart.timeScale().setVisibleLogicalRange({ from, to: candles.length + 12 });
       pane.applyGaps();
@@ -976,6 +858,12 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     try { dm.importJSON(savedDrawings); } catch { /* Ignore bad snapshot drawings. */ }
   }
 
+  chartStar.onclick = () => {
+    toggleFavorite(watchlist, pane.state.symbol);
+    renderWatchlist();
+    refreshChartMeta(pane);
+    renderSearchResults();
+  };
   symbolSelect.onchange = () => { setPaneSymbol(pane, symbolSelect.value); setActivePane(pane); renderWatchlist(); };
   periodSelect.onchange = () => {
     pane.state.period = periodSelect.value === "custom"
@@ -1176,7 +1064,6 @@ function applyLanguage(): void {
   refreshKeyboardBtn();
   applyPriceLine();
   renderWatchlist();
-  refreshMarketTabs();
 }
 
 let stylePane: Pane | null = null;
@@ -1505,14 +1392,6 @@ function wireShell(): void {
     if (!file) return;
     try { restoreSnapshot(parseSnapshot(JSON.parse(await file.text()))); }
     catch (err) { flash(t(lang, "importFailed", { name: file.name, msg: (err as Error).message })); }
-  };
-
-  $("add-group").onclick = () => {
-    const name = window.prompt(t(lang, "newGroupPrompt"))?.trim();
-    if (!name) return;
-    watchlist.groups.push({ id: newId("g"), name, symbols: [] });
-    saveWatchlist(watchlist);
-    renderWatchlist();
   };
 
   const main = $("main");

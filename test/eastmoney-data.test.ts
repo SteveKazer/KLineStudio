@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { customPeriod, periodFromId } from "../demo/data";
 import {
-  eastmoneySecid, fetchEastmoneyCandles, fetchEastmoneyMarket, groupCandles,
+  eastmoneySecid, fetchEastmoneyCandles, groupCandles,
   kltForPeriod, parseKlines, resolveEastmoneySymbol, searchEastmoney,
 } from "../demo/eastmoney";
 import { normalizeDataSource } from "../demo/provider";
@@ -88,26 +88,7 @@ describe("East Money K-line parsing", () => {
   });
 });
 
-describe("East Money quote lists and search", () => {
-  it("parses market lists with their real secids and categories", async () => {
-    const fetcher = vi.fn(async (url: string) => {
-      const u = String(url);
-      const rows = u.includes("fs=m%3A116")
-        ? [{ f12: "00700", f13: 116, f14: "腾讯控股" }]
-        : u.includes("fs=m%3A105")
-          ? [{ f12: "AAPL", f13: 105, f14: "苹果" }]
-          : [{ f12: "600519", f13: 1, f14: "贵州茅台" }];
-      return jsonResponse({ data: { total: rows.length, diff: rows } });
-    });
-    const sh = await fetchEastmoneyMarket("sh", fetcher);
-    const hk = await fetchEastmoneyMarket("hk", fetcher);
-    const us = await fetchEastmoneyMarket("us", fetcher);
-    expect(sh[0]).toMatchObject({ code: "1.600519", display: "600519", category: "sh" });
-    expect(hk[0]).toMatchObject({ code: "116.00700", display: "00700", category: "hk" });
-    expect(us[0]).toMatchObject({ code: "105.AAPL", display: "AAPL", category: "us" });
-    expect(String(fetcher.mock.calls[1][0])).toContain("fs=m%3A116%2Bt%3A3%2Cm%3A116%2Bt%3A4");
-  });
-
+describe("East Money aggregated search", () => {
   it("parses JSONP suggestions into catalogue entries", async () => {
     const transport = vi.fn(async (_url: string) => ({
       QuotationCodeTable: { Data: [

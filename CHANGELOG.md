@@ -4,10 +4,20 @@
 
 ### Added (fork)
 
+- The three A-share indices are the only built-in symbols (`demo/symbols.ts`):
+  上证指数 (1.000001), 深证成指 (0.399001), 创业板指 (0.399006), with full
+  zh/en names shown at each chart's top-right beside a star button. The symbol
+  selector and the pane header also show names, not bare codes.
+- Aggregated search: one query over the whole East Money source (JSONP
+  suggestions) instead of clicking a market/board tab first; the market tabs
+  and all stock-list browser code were removed.
+- The watchlist is now a single "指数组合" of starred symbols. Old demo picks
+  (SPY, AAPL, BTCUSD ...) are dropped when saved settings are read.
+
 - Real market data only (`demo/eastmoney.ts`, `demo/provider.ts`): the free
-  East Money public API (no key, also used by open-source clients) now covers
-  Shanghai / Shenzhen / ChiNext, Hong Kong, US stocks and Chinese futures,
-  down to 1-minute bars, with market tabs and JSONP name/code suggestions.
+  East Money public API (no key, also used by open-source clients) resolves
+  A shares, Hong Kong, US stocks and Chinese futures down to 1-minute bars
+  via aggregated JSONP name/code suggestions.
   The bundled demo CSV, simulated candles and `demo` provider were removed;
   price scales autoscale from each symbol's own real candles.
 - Top-bar **Close line** switch shows the last close price line and label on
@@ -21,7 +31,9 @@
   when a drawing tool is armed. An explicit click still selects the line.
 - A near miss no longer opens the toolbar: `mouseHitTolerance` narrows the
   mouse hit slop (demo: 2 px); clicking outside the chart clears any stale
-  selection from every pane.
+  selection from every pane. The toolbar now follows the line's selected state
+  alone: deleting or hiding the line, switching symbol or switching pane all
+  clear it. The right-click menu keeps Copy and Delete, with Delete in bright red.
 
 - Workbench symbol search: live East Money names and market prefixes, recent
   picks, star-to-favourite and add-to-group from the result row

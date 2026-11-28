@@ -4,6 +4,11 @@
 
 ### Added (fork)
 
+- Demo chart workbench: East Money style period switcher (24 presets plus
+  custom period), multiple symbol panes with an independent active chart,
+  inverted K-line (price-scale mirror), 1–3 recent gap boxes, hover/click tool
+  explanations, zh/en UI with system-language default, workspace JSON
+  import/export and WebDAV sync. `tsconfig.demo.json` type-checks the demo.
 - `multi-channel` tool: N equal-width channels drawn as N+1 parallel lines
   (`style.channelCount`, default 2 → three lines). Reuses the parallel channel's
   3-click placement and 6 drag anchors (endpoints set direction, middle handle

@@ -1,36 +1,41 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>lightweight-charts-drawing: TradingView-style drawing tools for lightweight-charts</title>
+  <title data-i18n="appTitle"></title>
   <link rel="stylesheet" href="./demo.css" />
 </head>
 <body>
   <header id="top">
     <div class="brand">
-      <span class="name">lightweight-charts-drawing</span>
+      <span class="name" data-i18n="brand"></span>
       <span id="version" class="badge"></span>
     </div>
-    <div class="symbol"><b>SPY</b><span>SPDR S&amp;P 500 ETF</span><span class="tf">1D</span></div>
-    <label class="btn chn-ctl" title="Multi-channel: number of equal channels (N) — draws N+1 lines"><span>Channels N</span><input type="number" id="channel-count" min="1" max="50" value="2" /></label>
+    <button id="new-pane" class="btn" title="Add a chart pane"><span data-i18n="newPane"></span></button>
+    <label class="btn chn-ctl" title="Multi-channel: number of equal channels (N) — draws N+1 lines">
+      <span data-i18n="channelsN"></span><input type="number" id="channel-count" min="1" max="50" value="2" />
+    </label>
+    <label class="btn" title="Show recent price gaps"><input type="checkbox" id="gaps-on" checked /><span data-i18n="gaps"></span></label>
+    <label class="btn chn-ctl" title="1 to 3 recent gaps"><span data-i18n="gapCount"></span><input type="number" id="gap-count" min="1" max="3" value="3" /></label>
+    <button id="invert" class="btn" title="Invert the price scale like East Money's reversed K-line view"><span data-i18n="invert"></span></button>
     <div class="spacer"></div>
-    <label class="btn" title="Reload with keyboard: false (option is set at construction)"><input type="checkbox" id="keyboard-off" /> Keyboard off</label>
-    <button id="export" class="btn" title="Download the drawings as a JSON file"></button>
-    <button id="import" class="btn" title="Load drawings from a JSON file"></button>
-    <input type="file" id="importFile" accept="application/json,.json" hidden />
-    <a class="btn link" href="https://github.com/deepentropy/lightweight-charts-drawing/blob/main/docs/TOOLS.md" target="_blank" rel="noopener">Tools</a>
-    <a class="btn link" href="https://www.npmjs.com/package/lightweight-charts-drawing" target="_blank" rel="noopener">npm</a>
-    <a id="github" class="btn link icon" href="https://github.com/deepentropy/lightweight-charts-drawing" target="_blank" rel="noopener" title="GitHub"></a>
+    <label class="btn"><span data-i18n="language"></span><select id="language"><option value="zh">中文</option><option value="en">English</option></select></label>
+    <label class="btn" title="Keyboard shortcuts are set when DrawingManager is constructed"><input type="checkbox" id="keyboard-off" /><span data-i18n="keyboardOff"></span></label>
+    <button id="export" class="btn" title="Download all panes and drawings as JSON"></button>
+    <button id="import" class="btn" title="Load panes and drawings from JSON"></button>
+    <button id="webdav" class="btn" title="WebDAV sync"></button>
+    <input type="file" id="workspaceFile" accept="application/json,.json" hidden />
+    <a class="btn link" id="tools-link" target="_blank" rel="noopener"></a>
+    <a class="btn link" id="npm-link" target="_blank" rel="noopener"></a>
+    <a id="github" class="btn link icon" href="https://github.com/SteveKazer/lightweight-charts-drawing" target="_blank" rel="noopener" title="GitHub"></a>
   </header>
   <div id="main">
     <nav id="rail" aria-label="Drawing tools"></nav>
-    <div id="chartWrap">
-      <div id="chart"></div>
-      <div id="selbar" hidden></div>
-      <textarea id="editor" hidden spellcheck="false"></textarea>
-    </div>
+    <div id="workspace"></div>
     <div id="flyout" role="menu" hidden></div>
+    <div id="context-menu" role="menu" hidden></div>
+    <div id="tooltip" role="tooltip" hidden></div>
   </div>
   <footer id="status">
     <span id="hint"></span>
@@ -38,6 +43,20 @@
     <span id="count"></span>
   </footer>
   <input type="file" id="imageFile" accept="image/png,image/jpeg,image/webp" hidden />
+
+  <dialog id="webdav-dialog">
+    <h3 data-i18n="webdav"></h3>
+    <p class="dialog-note" data-i18n="webdavTitle"></p>
+    <label><span data-i18n="url"></span><input id="dav-url" type="url" placeholder="https://dav.example.com" /></label>
+    <label><span data-i18n="path"></span><input id="dav-path" type="text" placeholder="kline/workbench.json" /></label>
+    <label><span data-i18n="username"></span><input id="dav-user" type="text" autocomplete="username" /></label>
+    <label><span data-i18n="password"></span><input id="dav-password" type="password" autocomplete="current-password" /></label>
+    <div class="dialog-actions">
+      <button id="dav-upload" class="btn primary"></button>
+      <button id="dav-download" class="btn"></button>
+      <button id="dav-cancel" class="btn"></button>
+    </div>
+  </dialog>
   <script type="module" src="./demo.ts"></script>
 </body>
 </html>

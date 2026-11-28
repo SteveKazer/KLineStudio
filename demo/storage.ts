@@ -1,0 +1,87 @@
+import type { PeriodSpec } from "./data";
+import type { Lang } from "./i18n";
+
+export type PaneSnapshot = {
+  id: string;
+  symbol: string;
+  period: PeriodSpec;
+  invert: boolean;
+  gapsOn: boolean;
+  gapCount: number;
+  drawings: unknown[];
+};
+
+export type WorkspaceSnapshot = {
+  format: "lwcd-workbench";
+  version: 1;
+  savedAt: string;
+  language: Lang;
+  panes: PaneSnapshot[];
+};
+
+export type WebDavConfig = { url: string; path: string; user: string; password: string };
+
+const WEBDAV_KEY = "lwcd.webdav";
+
+export function loadWebDavConfig(): WebDavConfig {
+  try {
+    const raw = localStorage.getItem(WEBDAV_KEY);
+    if (raw) return { url: "", path: "", user: "", password: "", ...JSON.parse(raw) };
+  } catch {
+    // Ignore bad local settings.
+  }
+  return { url: "", path: "", user: "", password: "" };
+}
+
+export function saveWebDavConfig(config: WebDavConfig): void {
+  localStorage.setItem(WEBDAV_KEY, JSON.stringify(config));
+}
+
+export function joinWebDavUrl(base: string, path: string): string {
+  return `${base.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
+}
+
+function authHeader(user: string, password: string): string {
+  return `Basic ${btoa(`${user}:${password}`)}`;
+}
+
+export async function webDavPut(config: WebDavConfig, snapshot: WorkspaceSnapshot): Promise<void> {
+  if (!config.url.trim() || !config.path.trim()) throw new Error("URL/path required");
+  const res = await fetch(joinWebDavUrl(config.url, config.path), {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: authHeader(config.user, config.password),
+    },
+    body: JSON.stringify(snapshot),
+  });
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+}
+
+export async function webDavGet(config: WebDavConfig): Promise<WorkspaceSnapshot> {
+  if (!config.url.trim() || !config.path.trim()) throw new Error("URL/path required");
+  const res = await fetch(joinWebDavUrl(config.url, config.path), {
+    method: "GET",
+    headers: { Authorization: authHeader(config.user, config.password) },
+  });
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  const data: unknown = await res.json();
+  return parseSnapshot(data);
+}
+
+export function parseSnapshot(data: unknown): WorkspaceSnapshot {
+  const s = data as Partial<WorkspaceSnapshot>;
+  if (!s || s.format !== "lwcd-workbench" || s.version !== 1 || !Array.isArray(s.panes)) {
+    throw new Error("Not a workbench snapshot");
+  }
+  return s as WorkspaceSnapshot;
+}
+
+export function downloadSnapshot(snapshot: WorkspaceSnapshot, filename: string): void {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot, null, 2)], { type: "application/json" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

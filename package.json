@@ -1,7 +1,7 @@
 {
   "name": "lightweight-charts-drawing",
   "version": "0.11.1",
-  "description": "TradingView-style drawing tools (86 tools, TradingView defaults and behaviour) for TradingView's lightweight-charts v5",
+  "description": "TradingView-style drawing tools (87 tools, TradingView defaults and behaviour) for TradingView's lightweight-charts v5",
   "type": "module",
   "main": "./dist/lightweight-charts-drawing.umd.cjs",
   "module": "./dist/lightweight-charts-drawing.es.js",

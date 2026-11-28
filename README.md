@@ -15,6 +15,14 @@ volume-based tools, shapes, text and notes). List: [docs/TOOLS.md](docs/TOOLS.md
 > `dm.add({ kind: "multi-channel", points, style: { channelCount: 5 } })`, or
 > with the demo's "Channels N" toolbar input.
 
+> **Fork demo workbench:** `npm install && npm run demo` opens a chart terminal
+> with East Money style period buttons (1m/2m/3m/5m/10m/15m/20m/30m, 1h–4h,
+> 1d–5d, 1w–3w, 1mo/2mo/quarter/half/year), a custom period input, multiple
+> symbol panes, inverted K-line view, 1–3 recent gap boxes, tool hover/click
+> explanations, zh/en UI (system language by default), full workspace JSON
+> import/export and WebDAV sync. The workbench lives in `demo/`; the published
+> package API is unchanged. WebDAV requires the server to allow browser CORS.
+
 > Version 0.2 breaks the 0.1 API: the tool classes of 0.1 are replaced by one
 > `DrawingManager` on a shared drawing core. See [CHANGELOG.md](CHANGELOG.md).
 

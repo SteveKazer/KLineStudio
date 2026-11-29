@@ -28,18 +28,21 @@ import {
 } from "./indicators";
 import { applyStyleToDrawings, effectiveStyle, isChannelKind, type StylePatch } from "./drawing-style";
 import { makeLabelFormatter } from "./labels";
+import { renderLegend } from "./legend";
 import { SupportResistanceLayer } from "./support-resistance";
 import {
-  defaultWatchlist, isFavorite, loadWatchlist, normalizeWatchlist,
-  saveWatchlist, toggleFavorite, type Watchlist,
+  INDEX_GROUP_ID, addGroup, addToGroup, defaultWatchlist, isFavorite,
+  loadWatchlist, normalizeWatchlist, removeFromGroup, removeGroup, renameGroup,
+  saveWatchlist, toggleFavorite, type WatchGroup, type Watchlist,
 } from "./watchlist";
 import {
   coreSymbols, displayCode, loadRecent, rememberSymbol, rememberSymbols,
   searchSymbols, symbolInfo, symbolName, type SymbolInfo,
 } from "./symbols";
 import {
-  downloadSnapshot, loadWebDavConfig, parseSnapshot, saveWebDavConfig,
-  webDavGet, webDavPut, type PaneSnapshot, type WorkspaceSnapshot,
+  clearLocalWorkspace, downloadSnapshot, loadLocalWorkspace, loadWebDavConfig, parseSnapshot,
+  saveLocalWorkspace, saveWebDavConfig, webDavGet, webDavPut,
+  type PaneSnapshot, type WorkbenchSettings, type WorkspaceSnapshot,
 } from "./storage";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -81,9 +84,9 @@ type Pane = {
   customNum: HTMLInputElement;
   customUnit: HTMLSelectElement;
   applyBtn: HTMLButtonElement;
-  nameEl: HTMLElement;
   chartNameEl: HTMLElement;
   chartStar: HTMLButtonElement;
+  legendEl: HTMLElement;
   selbar: HTMLElement;
   editor: HTMLTextAreaElement;
   applyData: () => Promise<void>;
@@ -104,20 +107,52 @@ for (const g of TOOL_GROUPS) {
   }
 }
 
+const PREFS_KEY = "lwcd.prefs";
+
+type Prefs = {
+  /** Drawing keyboard shortcuts (Escape / Delete / Backspace). */
+  keyboard: boolean;
+  /** Keep one set of drawings for every period of a symbol. */
+  periodSync: boolean;
+  sidebarCollapsed: boolean;
+};
+
+function loadPrefs(): Prefs {
+  const fallback: Prefs = { keyboard: true, periodSync: false, sidebarCollapsed: false };
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<Prefs>;
+    return {
+      keyboard: typeof parsed.keyboard === "boolean" ? parsed.keyboard : true,
+      periodSync: parsed.periodSync === true,
+      sidebarCollapsed: parsed.sidebarCollapsed === true,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
 let lang: Lang = systemLang();
-let keyboardOff = new URLSearchParams(location.search).get("keyboard") === "off";
+let prefs: Prefs = loadPrefs();
+// Old link (?keyboard=off) still turns the shortcuts off for this session.
+if (new URLSearchParams(location.search).get("keyboard") === "off") prefs.keyboard = false;
 let activePane: Pane | null = null;
 const panes: Pane[] = [];
 let watchlist: Watchlist = defaultWatchlist();
 let recentSymbols: string[] = loadRecent();
 let dataSource: DataSourceConfig = loadDataSource();
+let saveTimer = 0;
+let restoring = false;
+/** Set by wireShell: opens the settings dialog on a given tab (also used by #settings). */
+let openSettings: ((pane?: string) => void) | null = null;
 
 let magnetMode: Exclude<MagnetMode, "off"> = "weak";
 let magnetOn = false;
 let keep = false;
 let channelCount = 2;
 let showPriceLine = loadPriceLine();
-let sidebarCollapsed = false;
+let sidebarCollapsed = prefs.sidebarCollapsed;
 let peekTimer = 0;
 let searchOpen = false;
 
@@ -127,6 +162,7 @@ let cursorBtn: HTMLButtonElement;
 let magnetBtn: HTMLButtonElement;
 let keepBtn: HTMLButtonElement;
 let eyeBtn: HTMLButtonElement;
+let syncBtn: HTMLButtonElement;
 let groupBtns = new Map<string, HTMLElement>();
 
 const flyout = $("flyout");
@@ -169,6 +205,26 @@ function loadPriceLine(): boolean {
 function savePriceLine(on: boolean): void {
   showPriceLine = on;
   try { localStorage.setItem("lwcd.priceLine", on ? "1" : "0"); } catch { /* Preference is optional. */ }
+}
+
+function savePrefs(): void {
+  try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* Preference is optional. */ }
+}
+
+/** Debounced autosave: a reload or a restart brings the whole workspace back. */
+function scheduleSave(): void {
+  if (restoring) return;
+  window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => {
+    if (restoring) return;
+    saveLocalWorkspace(buildSnapshot());
+  }, 350);
+}
+
+function saveNow(): void {
+  if (restoring) return;
+  window.clearTimeout(saveTimer);
+  saveLocalWorkspace(buildSnapshot());
 }
 
 function adjustName(mode: AdjustMode): string {
@@ -231,10 +287,10 @@ function hideContextMenu(): void { contextMenu.hidden = true; }
 function openContextMenu(x: number, y: number, pane: Pane): void {
   contextMenu.hidden = true;
   const ids = pane.dm.selection();
+  // Nothing is selected: there is no drawing to act on, so no menu either.
+  if (!ids.length) { hideContextMenu(); return; }
   contextMenu.replaceChildren();
-  if (!ids.length) {
-    contextMenu.append(flyItem(t(lang, "selectFirst"), "", t(lang, "selectFirst"), () => {}));
-  } else {
+  {
     contextMenu.append(flyItem(t(lang, "styleOpen"), "", t(lang, "titleStyle"), () => {
       hideContextMenu();
       openStyleDialog(pane);
@@ -309,11 +365,12 @@ function allSymbols(): string[] {
 
 function refreshSymbolOptions(pane: Pane): void {
   const current = pane.symbolSelect.value;
+  // The full name lives in the pane header, so the picker only needs the code
+  // (no duplicated "000001 上证指数" next to "上证指数 (000001)").
   pane.symbolSelect.replaceChildren(...allSymbols().map((s) => {
-    const name = symbolName(s, lang);
-    const o = el("option", "", displayCode(s) === name ? displayCode(s) : `${displayCode(s)} ${name}`);
+    const o = el("option", "", displayCode(s));
     o.value = s;
-    o.title = name;
+    o.title = symbolName(s, lang);
     return o;
   }));
   pane.symbolSelect.value = current || pane.state.symbol;
@@ -331,10 +388,8 @@ function refreshChartMeta(pane: Pane): void {
   pane.chartStar.title = t(lang, fav ? "titleUnfavorite" : "titleFavorite");
 }
 
-function refreshPaneHeader(pane: Pane, index: number): void {
-  // Show the actual symbol by default; the pane number stays in the tooltip.
-  pane.nameEl.textContent = `${displayCode(pane.state.symbol)} · ${periodLabel(lang, pane.state.period)}`;
-  pane.nameEl.title = t(lang, "pane", { n: index });
+function refreshPaneHeader(pane: Pane, index = 1): void {
+  pane.root.dataset.pane = String(index);
   refreshChartMeta(pane);
   pane.periodSelect.replaceChildren(
     ...PRESET_PERIODS.map((p) => {
@@ -475,9 +530,15 @@ function buildRail(): void {
   trashBtn.onclick = () => openFlyout(trashBtn, (f) => {
     const n = activePane?.dm.drawings().length ?? 0;
     f.append(flyItem(n ? t(lang, "removeN", { n }) : t(lang, "noDrawings"), "", t(lang, "removeDrawings"), () => {
-      if (n) activePane?.dm.clear();
+      if (n) { activePane?.dm.clear(); scheduleSave(); }
     }));
   });
+
+  // Period sync sits right under the delete button: off by default, so every
+  // period keeps its own lines; on, one set of lines is shared by the symbol.
+  syncBtn = railBtn(ICONS.sync, t(lang, "periodSync"), t(lang, "titlePeriodSync"));
+  syncBtn.onclick = () => { closeFlyout(); setPeriodSync(!prefs.periodSync); };
+  refreshSync();
 }
 
 function refreshRail(): void {
@@ -490,6 +551,14 @@ function refreshRail(): void {
     if (title === group && kind) b.title = `${groupName(lang, title)}: ${toolName(lang, TOOLS.get(kind)?.title ?? kind)}`;
   }
   refreshEye();
+  refreshSync();
+}
+
+function refreshSync(): void {
+  if (!syncBtn) return;
+  syncBtn.classList.toggle("active", prefs.periodSync);
+  syncBtn.title = `${t(lang, "periodSync")}: ${t(lang, prefs.periodSync ? "syncOn" : "syncOff")}`;
+  syncBtn.dataset.tip = t(lang, "titlePeriodSync");
 }
 
 function refreshEye(): void {
@@ -520,8 +589,12 @@ function refreshSelbar(pane: Pane): void {
     dm.select(ds.map((d) => d.id));
     return;
   }
-  selbar.hidden = ds.length === 0;
-  if (!ds.length) return;
+  if (!ds.length) {
+    selbar.hidden = true;
+    selbar.replaceChildren();
+    return;
+  }
+  selbar.hidden = false;
   selbar.replaceChildren();
   const one = ds.length === 1 ? ds[0] : undefined;
   selbar.append(el("span", "title", one ? toolName(lang, TOOLS.get(one.kind)?.title ?? one.kind) : `${ds.length} drawings`));
@@ -546,21 +619,19 @@ function refreshSelbar(pane: Pane): void {
   selbar.append(del);
 }
 
-/** Drawings belong to one symbol only: park the current symbol's lines and
- *  restore the ones saved for the symbol being opened. */
+/** Drawings belong to one symbol (and period, unless 周期同步 is on): park the
+ *  current bucket and restore the one saved for what is being opened. */
 function setPaneSymbol(pane: Pane, symbol: string): void {
   if (symbol === pane.state.symbol) return;
-  pane.drawingsBySymbol.set(pane.state.symbol, JSON.parse(pane.dm.exportJSON()) as unknown[]);
+  parkDrawings(pane);
   pane.state.symbol = symbol;
-  pane.dm.cancelPending();
-  if (pane.dm.selection().length) pane.dm.select([]);
-  pane.dm.importJSON(pane.drawingsBySymbol.get(symbol) ?? []);
-  pane.dm.setDrawingsVisible(true);
+  loadDrawings(pane);
   refreshSymbolOptions(pane);
   pane.symbolSelect.value = symbol;
   void pane.applyData();
   refreshPaneHeader(pane, panes.indexOf(pane) + 1);
   refreshCount();
+  scheduleSave();
 }
 
 function selectSymbol(symbol: string): void {
@@ -582,27 +653,91 @@ function makeStarButton(symbol: string, cls: string): HTMLButtonElement {
     toggleFavorite(watchlist, symbol);
     renderWatchlist();
     renderSearchResults();
+    refreshAllHeaders();
+    scheduleSave();
   };
   return star;
 }
 
-function makeWatchRow(symbol: string): HTMLElement {
+function groupTitle(group: WatchGroup): string {
+  return group.id === INDEX_GROUP_ID ? t(lang, "indexGroup") : group.name;
+}
+
+function makeWatchRow(group: WatchGroup, symbol: string): HTMLElement {
   const row = el("div", `watch-symbol${activePane?.state.symbol === symbol ? " active" : ""}`);
   row.title = t(lang, "openChart", { symbol });
-  row.append(el("span", "code", displayCode(symbol)), el("span", "sname", symbolName(symbol, lang)), makeStarButton(symbol, "fav-star"));
+  row.append(el("span", "code", displayCode(symbol)), el("span", "sname", symbolName(symbol, lang)));
+  const del = el("button", "del", "×");
+  del.title = t(lang, "removeFromGroup");
+  del.onclick = (e) => {
+    e.stopPropagation();
+    removeFromGroup(watchlist, group.id, symbol);
+    renderWatchlist();
+    refreshAllHeaders();
+    scheduleSave();
+  };
+  row.append(del);
   row.onclick = () => selectSymbol(symbol);
   return row;
+}
+
+/** One collapsible-looking group block: name plus add / rename / delete. */
+function makeGroupBlock(group: WatchGroup): HTMLElement {
+  const box = el("div", "watch-group");
+  const head = el("div", `watch-head${group.id === INDEX_GROUP_ID ? " fav-head" : ""}`);
+  head.append(el("span", "gname", group.id === INDEX_GROUP_ID ? `★ ${groupTitle(group)}` : groupTitle(group)));
+
+  const add = el("button", "gbtn", "＋");
+  add.title = t(lang, "addCurrentSymbol");
+  add.onclick = (e) => {
+    e.stopPropagation();
+    const symbol = activePane?.state.symbol;
+    if (!symbol) return;
+    if (addToGroup(watchlist, group.id, symbol)) {
+      flash(t(lang, "addedToGroupShort", { name: groupTitle(group) }));
+      renderWatchlist();
+      refreshAllHeaders();
+      scheduleSave();
+    } else {
+      flash(t(lang, "alreadyInGroup", { name: groupTitle(group) }));
+    }
+  };
+  head.append(add);
+
+  if (group.id !== INDEX_GROUP_ID) {
+    const rename = el("button", "gbtn", "✎");
+    rename.title = t(lang, "renameGroup");
+    rename.onclick = (e) => {
+      e.stopPropagation();
+      const name = window.prompt(t(lang, "groupPrompt"), group.name);
+      if (name == null) return;
+      renameGroup(watchlist, group.id, name);
+      renderWatchlist();
+      scheduleSave();
+    };
+    head.append(rename);
+
+    const del = el("button", "gbtn", "×");
+    del.title = t(lang, "removeGroup");
+    del.onclick = (e) => {
+      e.stopPropagation();
+      removeGroup(watchlist, group.id);
+      renderWatchlist();
+      scheduleSave();
+    };
+    head.append(del);
+  }
+
+  box.append(head);
+  if (!group.symbols.length) box.append(el("div", "watch-empty", t(lang, "groupEmpty")));
+  for (const symbol of group.symbols) box.append(makeWatchRow(group, symbol));
+  return box;
 }
 
 function renderWatchlist(): void {
   const root = $("watchlist");
   root.replaceChildren();
-  const box = el("div", "watch-group fav-head");
-  box.append(el("div", "watch-head", `★ ${t(lang, "indexGroup")}`));
-  const favorites = watchlist.favorites ?? [];
-  if (!favorites.length) box.append(el("div", "watch-empty", t(lang, "watchlistEmpty")));
-  for (const symbol of favorites) box.append(makeWatchRow(symbol));
-  root.append(box);
+  for (const group of watchlist.groups) root.append(makeGroupBlock(group));
 }
 
 function categoryName(code: string): string {
@@ -714,6 +849,56 @@ function wireSymbolSearch(): void {
   });
 }
 
+/**
+ * Drawings are stored per symbol + period. With 周期同步 on, one bucket per
+ * symbol is used, so a line drawn on 1h shows on every other period too.
+ */
+function drawingKey(symbol: string, period: PeriodSpec): string {
+  return prefs.periodSync ? symbol : `${symbol}|${period.id}`;
+}
+
+function parkDrawings(pane: Pane): void {
+  pane.drawingsBySymbol.set(
+    drawingKey(pane.state.symbol, pane.state.period),
+    JSON.parse(pane.dm.exportJSON()) as unknown[],
+  );
+}
+
+function loadDrawings(pane: Pane): void {
+  const key = drawingKey(pane.state.symbol, pane.state.period);
+  // Legacy snapshots keyed drawings by the symbol alone.
+  const list = pane.drawingsBySymbol.get(key) ?? pane.drawingsBySymbol.get(pane.state.symbol) ?? [];
+  pane.dm.cancelPending();
+  if (pane.dm.selection().length) pane.dm.select([]);
+  pane.dm.importJSON(list);
+  pane.dm.setDrawingsVisible(true);
+}
+
+function setPanePeriod(pane: Pane, period: PeriodSpec): void {
+  if (period.id === pane.state.period.id) return;
+  parkDrawings(pane);
+  pane.state.period = period;
+  loadDrawings(pane);
+  refreshPaneHeader(pane, panes.indexOf(pane) + 1);
+  void pane.applyData();
+  setActivePane(pane);
+  scheduleSave();
+}
+
+/** Toggle the rail's 周期同步 button: what is on screen stays on screen. */
+function setPeriodSync(on: boolean): void {
+  if (on === prefs.periodSync) return;
+  const open = panes.map((pane) => ({ pane, list: JSON.parse(pane.dm.exportJSON()) as unknown[] }));
+  prefs.periodSync = on;
+  savePrefs();
+  for (const { pane, list } of open) {
+    pane.drawingsBySymbol.set(drawingKey(pane.state.symbol, pane.state.period), list);
+  }
+  refreshRail();
+  scheduleSave();
+  flash(t(lang, on ? "periodSyncOn" : "periodSyncOff"));
+}
+
 function createPane(initial?: Partial<PaneSnapshot>): Pane {
   const root = el("div", "pane");
   const header = el("div", "pane-header");
@@ -733,24 +918,26 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   applyBtn.type = "button";
   customWrap.append(customNum, customUnit, applyBtn);
 
-  const nameEl = el("span", "pane-name");
+  const chartNameEl = el("span", "chart-name");
+  const chartStar = el("button", "chart-star", "☆");
+  chartStar.type = "button";
+  const paneMeta = el("div", "pane-meta");
+  paneMeta.append(chartNameEl, chartStar);
   const closeBtn = el("button", "close-pane", "×");
   closeBtn.title = t(lang, "removePane");
-  header.append(symbolSelect, periodSelect, customWrap, nameEl, closeBtn);
+  header.append(symbolSelect, periodSelect, customWrap, paneMeta, closeBtn);
 
   const chartWrap = el("div", "pane-chart");
   const chartEl = el("div", "chart");
   const gapLayer = el("div", "gap-layer");
-  const chartMeta = el("div", "chart-meta");
-  const chartNameEl = el("span", "chart-name");
-  const chartStar = el("button", "chart-star", "☆");
-  chartMeta.append(chartNameEl, chartStar);
+  const legendEl = el("div", "chart-legend");
+  legendEl.hidden = true;
   const selbar = el("div", "selbar");
   selbar.hidden = true;
   const editor = el("textarea", "editor");
   editor.hidden = true;
   editor.spellcheck = false;
-  chartWrap.append(chartEl, gapLayer, chartMeta, selbar, editor);
+  chartWrap.append(chartEl, gapLayer, legendEl, selbar, editor);
   root.append(header, chartWrap);
   $("workspace").append(root);
 
@@ -766,7 +953,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     srCount: Math.max(1, Math.min(3, initial?.srCount ?? 3)),
   };
   const drawingsBySymbol = new Map<string, unknown[]>();
-  if (initial?.drawings?.length) drawingsBySymbol.set(state.symbol, initial.drawings);
+  if (initial?.drawings?.length) drawingsBySymbol.set(drawingKey(state.symbol, state.period), initial.drawings);
   if (initial?.drawingsBySymbol) {
     for (const [symbol, drawings] of Object.entries(initial.drawingsBySymbol)) {
       if (Array.isArray(drawings)) drawingsBySymbol.set(symbol, drawings);
@@ -787,10 +974,9 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     wickUpColor: "#f23645", wickDownColor: "#089981",
     priceLineVisible: showPriceLine, lastValueVisible: showPriceLine,
   });
-  const keyboardOff = new URLSearchParams(location.search).get("keyboard") === "off";
   const dm = new DrawingManager(chart, series, {
     magnet: magnetOn ? magnetMode : "off",
-    keyboard: !keyboardOff,
+    keyboard: prefs.keyboard,
     touchHitTolerance: 16,
     // Only an intentional click on the stroke selects it: a near miss must
     // not leave the selection toolbar (with its delete button) hanging around.
@@ -802,16 +988,23 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   const gapOverlay = new GapOverlay(gapLayer, chart, series);
   const indicatorLayer = new IndicatorLayer(chart);
   const srLayer = new SupportResistanceLayer(series);
+  // Hovering the chart prints the indicator values of that bar.
+  chart.subscribeCrosshairMove((param) => {
+    renderLegend(legendEl, indicatorLayer.valuesAt(param.time), lang);
+  });
 
   const pane = {
     id: initial?.id ?? `pane-${Date.now().toString(36)}-${panes.length}`,
     root, chartWrap, chart, series, dm, gapOverlay, indicatorLayer, srLayer, state, drawingsBySymbol, candles: [] as Candle[],
-    symbolSelect, periodSelect, customWrap, customNum, customUnit, applyBtn, nameEl, chartNameEl, chartStar, selbar, editor,
+    symbolSelect, periodSelect, customWrap, customNum, customUnit, applyBtn, chartNameEl, chartStar, legendEl, selbar, editor,
   } as unknown as Pane;
 
   let loadSeq = 0;
   pane.applyData = async () => {
     const seq = ++loadSeq;
+    // A reload changes the coordinates under the toolbar; drop the selection
+    // so it can only come back from a deliberate click on a line.
+    if (dm.selection().length) dm.select([]);
     try {
       const candles = await loadCandles(pane.state.symbol, pane.state.period, pane.state.adjust, dataSource);
       if (seq !== loadSeq) return;
@@ -823,6 +1016,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
       pane.applyGaps();
       pane.applyIndicators();
       pane.applySR();
+      scheduleSave();
     } catch (err) {
       flash(t(lang, "dataSourceFailed", { msg: (err as Error).message }));
     }
@@ -832,7 +1026,10 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     requestAnimationFrame(() => pane.applyGaps());
   };
   pane.applyGaps = () => gapOverlay.update(pane.candles, pane.state.gapCount, pane.state.gapsOn);
-  pane.applyIndicators = () => indicatorLayer.update(pane.candles, pane.state.indicators);
+  pane.applyIndicators = () => {
+    indicatorLayer.update(pane.candles, pane.state.indicators);
+    renderLegend(legendEl, indicatorLayer.valuesAt(), lang);
+  };
   pane.applySR = () => srLayer.update(pane.candles, pane.state.srCount, pane.state.srOn, lang);
   pane.snapshot = () => ({
     id: pane.id,
@@ -847,16 +1044,13 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     srCount: pane.state.srCount,
     drawings: (() => {
       const list = JSON.parse(dm.exportJSON()) as unknown[];
-      pane.drawingsBySymbol.set(pane.state.symbol, list);
+      pane.drawingsBySymbol.set(drawingKey(pane.state.symbol, pane.state.period), list);
       return list;
     })(),
     drawingsBySymbol: Object.fromEntries(pane.drawingsBySymbol),
   });
 
-  const savedDrawings = drawingsBySymbol.get(state.symbol);
-  if (savedDrawings?.length) {
-    try { dm.importJSON(savedDrawings); } catch { /* Ignore bad snapshot drawings. */ }
-  }
+  loadDrawings(pane);
 
   chartStar.onclick = () => {
     toggleFavorite(watchlist, pane.state.symbol);
@@ -866,19 +1060,12 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   };
   symbolSelect.onchange = () => { setPaneSymbol(pane, symbolSelect.value); setActivePane(pane); renderWatchlist(); };
   periodSelect.onchange = () => {
-    pane.state.period = periodSelect.value === "custom"
+    const period = periodSelect.value === "custom"
       ? customPeriod(Number(customNum.value) || 5, customUnit.value as PeriodUnit)
       : periodFromId(periodSelect.value);
-    refreshPaneHeader(pane, panes.indexOf(pane) + 1);
-    void pane.applyData();
-    setActivePane(pane);
+    setPanePeriod(pane, period);
   };
-  applyBtn.onclick = () => {
-    pane.state.period = customPeriod(Number(customNum.value) || 5, customUnit.value as PeriodUnit);
-    refreshPaneHeader(pane, panes.indexOf(pane) + 1);
-    void pane.applyData();
-    setActivePane(pane);
-  };
+  applyBtn.onclick = () => setPanePeriod(pane, customPeriod(Number(customNum.value) || 5, customUnit.value as PeriodUnit));
   closeBtn.onclick = () => destroyPane(pane);
 
   let pressed = false;
@@ -934,18 +1121,28 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     }, () => dm.endTableEdit()));
   });
 
-  dm.on("change", () => { if (activePane === pane) refreshCount(); });
+  dm.on("change", () => { if (activePane === pane) refreshCount(); scheduleSave(); });
   dm.on("tool", () => { if (activePane === pane) { refreshRail(); refreshHint(); } });
   dm.on("selection", () => { refreshSelbar(pane); if (activePane === pane) refreshHint(); });
   dm.on("update", () => refreshSelbar(pane));
-  dm.on("remove", () => refreshSelbar(pane));
-  dm.on("visibility", () => { if (activePane === pane) refreshEye(); });
+  dm.on("remove", () => { refreshSelbar(pane); scheduleSave(); });
+  dm.on("visibility", () => { if (activePane === pane) refreshEye(); scheduleSave(); });
 
   root.addEventListener("pointerdown", () => setActivePane(pane));
   root.addEventListener("focusin", () => setActivePane(pane));
   chartWrap.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     setActivePane(pane);
+    // Right-click on empty space while a tool waits for its next point drops
+    // the pending point and disarms the tool (TV cascade); a right-click on a
+    // selected line keeps the copy / delete menu.
+    if (!pane.dm.selection().length && pane.dm.tool()) {
+      pane.dm.cancelPending();
+      pane.dm.setTool(null);
+      hideContextMenu();
+      flash(t(lang, "toolCancelled"));
+      return;
+    }
     openContextMenu(e.clientX, e.clientY, pane);
   });
 
@@ -974,6 +1171,34 @@ function destroyPane(pane: Pane): void {
     }
   }
   refreshAllHeaders();
+  scheduleSave();
+}
+
+function currentSettings(): WorkbenchSettings {
+  return {
+    priceLine: showPriceLine,
+    periodSync: prefs.periodSync,
+    keyboard: prefs.keyboard,
+    gapsOn: $<HTMLInputElement>("gaps-on").checked,
+    gapCount: Math.max(1, Math.min(3, Number($<HTMLInputElement>("gap-count").value) || 3)),
+    srOn: $<HTMLInputElement>("sr-on").checked,
+    srCount: Math.max(1, Math.min(3, Number($<HTMLInputElement>("sr-count").value) || 3)),
+    sidebarCollapsed,
+  };
+}
+
+function applySettings(settings: WorkbenchSettings | undefined): void {
+  if (!settings) return;
+  prefs.keyboard = settings.keyboard !== false;
+  prefs.periodSync = settings.periodSync === true;
+  prefs.sidebarCollapsed = settings.sidebarCollapsed === true;
+  sidebarCollapsed = prefs.sidebarCollapsed;
+  savePrefs();
+  for (const p of panes) p.dm.setKeyboard(prefs.keyboard);
+  $<HTMLInputElement>("gaps-on").checked = settings.gapsOn !== false;
+  $<HTMLInputElement>("gap-count").value = String(Math.max(1, Math.min(3, settings.gapCount || 3)));
+  $<HTMLInputElement>("sr-on").checked = settings.srOn !== false;
+  $<HTMLInputElement>("sr-count").value = String(Math.max(1, Math.min(3, settings.srCount || 3)));
 }
 
 function buildSnapshot(): WorkspaceSnapshot {
@@ -986,35 +1211,73 @@ function buildSnapshot(): WorkspaceSnapshot {
     watchlist,
     dataSource,
     priceLine: showPriceLine,
+    settings: currentSettings(),
+    activePane: activePane?.id,
   };
 }
 
-function restoreSnapshot(snapshot: WorkspaceSnapshot): void {
-  while (panes.length) destroyPane(panes[panes.length - 1]);
-  lang = snapshot.language === "en" ? "en" : "zh";
-  localStorage.setItem("lwcd.lang", lang);
-  watchlist = normalizeWatchlist(snapshot.watchlist);
-  saveWatchlist(watchlist);
-  dataSource = normalizeDataSource({
-    provider: snapshot.dataSource?.provider,
-    apiTemplate: snapshot.dataSource?.apiTemplate ?? "",
-  });
-  saveDataSource(dataSource);
-  savePriceLine(snapshot.priceLine === true);
-  for (const p of snapshot.panes.slice(0, 8)) createPane(p);
-  if (!panes.length) createPane();
-  applyLanguage();
-  flash(t(lang, "imported", { name: "snapshot", n: panes.length }));
+function restoreSnapshot(snapshot: WorkspaceSnapshot, quiet = false): void {
+  restoring = true;
+  try {
+    while (panes.length) destroyPane(panes[panes.length - 1]);
+    lang = snapshot.language === "en" ? "en" : "zh";
+    localStorage.setItem("lwcd.lang", lang);
+    watchlist = normalizeWatchlist(snapshot.watchlist);
+    saveWatchlist(watchlist);
+    dataSource = normalizeDataSource({
+      provider: snapshot.dataSource?.provider,
+      apiTemplate: snapshot.dataSource?.apiTemplate ?? "",
+    });
+    saveDataSource(dataSource);
+    savePriceLine(snapshot.priceLine === true);
+    applySettings(snapshot.settings);
+    for (const p of snapshot.panes.slice(0, 8)) createPane(p);
+    if (!panes.length) createPane();
+    applyLanguage();
+    const wanted = snapshot.activePane ? panes.find((p) => p.id === snapshot.activePane) : undefined;
+    if (wanted) setActivePane(wanted);
+    if (!quiet) flash(t(lang, "imported", { name: "snapshot", n: panes.length }));
+  } finally {
+    restoring = false;
+  }
 }
 
 function refreshFullscreenBtn(): void {
   $("fullscreen").textContent = document.fullscreenElement ? t(lang, "exitFullscreen") : t(lang, "fullscreen");
 }
 
-function refreshKeyboardBtn(): void {
-  const btn = $("keyboard-off");
-  btn.textContent = t(lang, keyboardOff ? "keyboardOn" : "keyboardOff");
-  btn.classList.toggle("active", keyboardOff);
+const SHORTCUTS: Array<[string, string]> = [
+  ["Esc", "shortcutEscape"],
+  ["Del", "shortcutDelete"],
+  ["Ctrl + drag", "shortcutCtrlDrag"],
+  ["Shift", "shortcutShift"],
+  ["Double-click", "shortcutDoubleClick"],
+  ["Right-click", "shortcutRightClick"],
+];
+
+/** The settings → shortcuts tab: one row per key binding plus the on/off switch. */
+function refreshShortcutPanel(): void {
+  const body = $("shortcut-rows");
+  body.replaceChildren();
+  for (const [key, labelKey] of SHORTCUTS) {
+    const tr = el("tr");
+    const keys = el("td");
+    keys.append(el("kbd", "", key));
+    tr.append(keys, el("td", "", t(lang, labelKey)));
+    body.append(tr);
+  }
+  body.closest("table")?.classList.toggle("off", !prefs.keyboard);
+  $<HTMLInputElement>("shortcut-enabled").checked = prefs.keyboard;
+}
+
+/** Switching language keeps every select and every drawing label in sync. */
+function setLanguage(next: Lang): void {
+  lang = next;
+  try { localStorage.setItem("lwcd.lang", lang); } catch { /* optional */ }
+  $<HTMLSelectElement>("language").value = lang;
+  $<HTMLSelectElement>("settings-language").value = lang;
+  applyLanguage();
+  scheduleSave();
 }
 
 function applyLanguage(): void {
@@ -1029,6 +1292,7 @@ function applyLanguage(): void {
     node.dataset.tip = text;
   }
   $<HTMLSelectElement>("language").value = lang;
+  $<HTMLSelectElement>("settings-language").value = lang;
   $("export").innerHTML = ICONS.download;
   $("import").innerHTML = ICONS.upload;
   $("new-pane").textContent = t(lang, "newPane");
@@ -1042,6 +1306,7 @@ function applyLanguage(): void {
   $("style-apply").textContent = t(lang, "saveSettings");
   $("data-apply").textContent = t(lang, "saveSettings");
   $("settings-close").textContent = t(lang, "settingsClose");
+  $("reset-workspace").textContent = t(lang, "resetWorkspace");
   $("workspace").dataset.empty = t(lang, "noPaneHint");
   $("side-toggle").textContent = sidebarCollapsed ? "›" : "«";
   for (const id of ["new-pane", "export", "import", "settings-btn", "indicator-btn", "fullscreen"]) {
@@ -1051,6 +1316,7 @@ function applyLanguage(): void {
   for (const p of panes) {
     p.dm.setFormatLabel(makeLabelFormatter(lang));
     p.applySR();
+    renderLegend(p.legendEl, p.indicatorLayer.valuesAt(), lang);
   }
   $<HTMLInputElement>("symbol-search").placeholder = t(lang, "searchPlaceholder");
   refreshAllHeaders();
@@ -1061,7 +1327,7 @@ function applyLanguage(): void {
   refreshCount();
   refreshAdjustHint();
   refreshFullscreenBtn();
-  refreshKeyboardBtn();
+  refreshShortcutPanel();
   applyPriceLine();
   renderWatchlist();
 }
@@ -1294,25 +1560,58 @@ function wireShell(): void {
   $("contact").setAttribute("href", "https://github.com/SteveKazer/lightweight-charts-drawing/issues");
 
   const settingsDialog = $<HTMLDialogElement>("settings-dialog");
-  $("settings-btn").onclick = () => {
+  const navItems = Array.from(settingsDialog.querySelectorAll<HTMLButtonElement>(".nav-item"));
+  const settingsPanes = Array.from(settingsDialog.querySelectorAll<HTMLElement>(".settings-pane"));
+  const showSettingsPane = (name: string): void => {
+    for (const b of navItems) b.classList.toggle("active", b.dataset.pane === name);
+    for (const s of settingsPanes) s.hidden = s.dataset.pane !== name;
+  };
+  for (const b of navItems) b.onclick = () => showSettingsPane(b.dataset.pane ?? "general");
+
+  openSettings = (paneName = "general") => {
     $<HTMLInputElement>("data-url").value = dataSource.apiTemplate;
     $<HTMLSelectElement>("data-provider").value = dataSource.provider;
+    $<HTMLSelectElement>("settings-language").value = lang;
     const saved = loadWebDavConfig();
     $<HTMLInputElement>("dav-url").value = saved.url;
     $<HTMLInputElement>("dav-path").value = saved.path;
     $<HTMLInputElement>("dav-user").value = saved.user;
     $<HTMLInputElement>("dav-password").value = saved.password;
-    settingsDialog.showModal();
+    refreshShortcutPanel();
+    showSettingsPane(paneName);
+    if (!settingsDialog.open) settingsDialog.showModal();
   };
+
+  $("settings-btn").onclick = () => openSettings?.("general");
   $("settings-close").onclick = () => settingsDialog.close();
 
-  $("keyboard-off").onclick = () => {
-    const url = new URL(location.href);
-    if (keyboardOff) url.searchParams.delete("keyboard");
-    else url.searchParams.set("keyboard", "off");
-    location.assign(url.toString());
+  // The keyboard switch is live: no reload, no lost drawings.
+  $<HTMLInputElement>("shortcut-enabled").onchange = (e) => {
+    prefs.keyboard = (e.target as HTMLInputElement).checked;
+    savePrefs();
+    for (const p of panes) p.dm.setKeyboard(prefs.keyboard);
+    refreshShortcutPanel();
+    scheduleSave();
+    flash(t(lang, "keyboardSaving"));
   };
-  refreshKeyboardBtn();
+
+  $("reset-workspace").onclick = () => {
+    if (!window.confirm(t(lang, "resetWorkspaceConfirm"))) return;
+    clearLocalWorkspace();
+    try { localStorage.removeItem("lwcd.watchlist"); } catch { /* optional */ }
+    watchlist = defaultWatchlist();
+    saveWatchlist(watchlist);
+    window.location.reload();
+  };
+
+  $("add-group").onclick = () => {
+    const name = window.prompt(t(lang, "groupPrompt"), "");
+    if (name == null) return;
+    addGroup(watchlist, name.trim() || t(lang, "newGroup"));
+    renderWatchlist();
+    scheduleSave();
+  };
+  refreshShortcutPanel();
 
   // The channel count is asked when the multi-channel tool is selected, not
   // kept in the top bar.
@@ -1322,13 +1621,14 @@ function wireShell(): void {
       : undefined,
   );
 
-  $("new-pane").onclick = () => { const p = createPane(); flash(`${p.nameEl.textContent} · ${t(lang, "symbol")}: ${displayCode(p.state.symbol)}`); };
+  $("new-pane").onclick = () => { const p = createPane(); flash(`${symbolName(p.state.symbol, lang)} · ${t(lang, "symbol")}: ${displayCode(p.state.symbol)}`); };
   const gapsToggle = $<HTMLInputElement>("gaps-on");
   const gapCountInput = $<HTMLInputElement>("gap-count");
   const applyGaps = () => {
     const count = Math.max(1, Math.min(3, Number(gapCountInput.value) || 3));
     gapCountInput.value = String(count);
     for (const p of panes) { p.state.gapsOn = gapsToggle.checked; p.state.gapCount = count; p.applyGaps(); }
+    scheduleSave();
   };
   gapsToggle.onchange = applyGaps;
   gapCountInput.onchange = applyGaps;
@@ -1339,6 +1639,7 @@ function wireShell(): void {
     const count = Math.max(1, Math.min(3, Number(srCountInput.value) || 3));
     srCountInput.value = String(count);
     for (const p of panes) { p.state.srOn = srToggle.checked; p.state.srCount = count; p.applySR(); }
+    scheduleSave();
   };
   srToggle.onchange = applySR;
   srCountInput.onchange = applySR;
@@ -1349,11 +1650,13 @@ function wireShell(): void {
     const next = !panes[0].state.invert;
     invertBtn.classList.toggle("active", next);
     for (const p of panes) { p.state.invert = next; p.applyInvert(); }
+    scheduleSave();
   };
 
   $("price-line").onclick = () => {
     savePriceLine(!showPriceLine);
     applyPriceLine();
+    scheduleSave();
   };
 
   $<HTMLSelectElement>("adjust-select").onchange = (e) => {
@@ -1361,6 +1664,7 @@ function wireShell(): void {
     activePane.state.adjust = (e.target as HTMLSelectElement).value as AdjustMode;
     refreshAdjustHint();
     void activePane.applyData();
+    scheduleSave();
   };
 
   $("fullscreen").onclick = async () => {
@@ -1373,11 +1677,8 @@ function wireShell(): void {
   };
   document.addEventListener("fullscreenchange", refreshFullscreenBtn);
 
-  $<HTMLSelectElement>("language").onchange = (e) => {
-    lang = (e.target as HTMLSelectElement).value === "en" ? "en" : "zh";
-    localStorage.setItem("lwcd.lang", lang);
-    applyLanguage();
-  };
+  $<HTMLSelectElement>("language").onchange = (e) => setLanguage((e.target as HTMLSelectElement).value === "en" ? "en" : "zh");
+  $<HTMLSelectElement>("settings-language").onchange = (e) => setLanguage((e.target as HTMLSelectElement).value === "en" ? "en" : "zh");
 
   const workspaceFile = $<HTMLInputElement>("workspaceFile");
   $("export").onclick = () => {
@@ -1400,9 +1701,12 @@ function wireShell(): void {
   const peek = (on: boolean) => main.classList.toggle("side-peek", on);
   $("side-toggle").onclick = () => {
     sidebarCollapsed = !sidebarCollapsed;
+    prefs.sidebarCollapsed = sidebarCollapsed;
+    savePrefs();
     main.classList.toggle("side-collapsed", sidebarCollapsed);
     peek(false);
     $("side-toggle").textContent = sidebarCollapsed ? "›" : "«";
+    scheduleSave();
   };
   const endPeek = () => {
     if (!sidebarCollapsed) return;
@@ -1477,13 +1781,59 @@ function wireWebDav(): void {
   };
 }
 
+/** Frameless Electron window: the page draws its own title bar and buttons. */
+function wireDesktop(): void {
+  const api = (window as unknown as {
+    klineDesktop?: {
+      minimize(): void;
+      toggleMaximize(): void;
+      close(): void;
+      onMaximizeChange?(cb: (maximized: boolean) => void): void;
+      platform?: string;
+    };
+  }).klineDesktop;
+  if (!api) return;
+  document.body.classList.add("desktop");
+  $("titlebar").hidden = false;
+  $("win-min").onclick = () => api.minimize();
+  $("win-max").onclick = () => api.toggleMaximize();
+  $("win-close").onclick = () => api.close();
+  $("titlebar").addEventListener("dblclick", (e) => {
+    if (!(e.target as HTMLElement).closest(".tb-btn")) api.toggleMaximize();
+  });
+  api.onMaximizeChange?.((maximized) => {
+    $("win-max").textContent = maximized ? "❐" : "□";
+    $("win-max").title = t(lang, maximized ? "restoreWindow" : "maximizeWindow");
+  });
+}
+
 async function main(): Promise<void> {
   const savedLang = localStorage.getItem("lwcd.lang");
   if (savedLang === "zh" || savedLang === "en") lang = savedLang;
   watchlist = loadWatchlist();
+  wireDesktop();
   wireShell();
-  createPane();
-  applyLanguage();
+  // Everything the user drew or configured comes back after a restart.
+  const saved = loadLocalWorkspace();
+  let restored = false;
+  if (saved) {
+    try {
+      restoreSnapshot(parseSnapshot(saved), true);
+      restored = true;
+    } catch {
+      restored = false;
+    }
+  }
+  if (!restored) {
+    createPane();
+    applyLanguage();
+  }
+  $("main").classList.toggle("side-collapsed", sidebarCollapsed);
+  // Deep link (#settings / #settings-shortcuts) used by docs and screenshots.
+  const hash = location.hash.replace(/^#/, "");
+  if (hash.startsWith("settings")) openSettings?.(hash.split("-")[1] ?? "general");
+  document.addEventListener("visibilitychange", () => { if (document.hidden) saveNow(); });
+  window.addEventListener("pagehide", () => saveNow());
   Object.assign(window, {
     __wb: {
       panes,
@@ -1491,6 +1841,9 @@ async function main(): Promise<void> {
       getDataSource: () => dataSource,
       getRecent: () => recentSymbols,
       getLabelFormatter: () => makeLabelFormatter(lang),
+      getPrefs: () => prefs,
+      saveNow,
+      setPeriodSync,
     },
   });
 }

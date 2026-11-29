@@ -182,6 +182,8 @@ export class DrawingManager {
   private lastTouchLike = false;
   /** Drops the pending tap of a touch press on an unselected drawing (a second finger). */
   private cancelTap: (() => void) | null = null;
+  /** Removers of the window key listeners (attached / dropped by setKeyboard). */
+  private keyOff: (() => void)[] = [];
   private readonly off: (() => void)[] = [];
 
   constructor(chart: IChartApi, series: ISeriesApi<SeriesType>, opts: DrawingManagerOptions = {}) {
@@ -198,10 +200,7 @@ export class DrawingManager {
     this.listen(this.el, "pointermove", (e) => this.onHover(e as PointerEvent));
     this.listen(this.el, "pointerleave", () => { this.hoverCursor = null; this.setHover(null); });
     this.listen(this.el, "dblclick", (e) => this.onDoubleClick(e as MouseEvent), true);
-    if (opts.keyboard !== false) {
-      this.listen(window, "keydown", (e) => this.onKey(e as KeyboardEvent));
-      this.listen(window, "keyup", (e) => this.onKey(e as KeyboardEvent));
-    }
+    if (opts.keyboard !== false) this.attachKeyboard();
     this.listen(window, "blur", () => { this.keyShift = this.keyCtrl = this.ptrShift = this.ptrCtrl = false; });
     // Images load asynchronously (core image cache, filled by the host's
     // reader): redraw, and drop an image drawing whose file failed (TV).
@@ -299,6 +298,15 @@ export class DrawingManager {
     this.setHover(null);
     if (this.selected.length) this.select([]);
     this.redraw();
+  }
+  /** Turn the window key listener on or off after construction (see the
+   *  `keyboard` option). Switching it off drops the registered listener at
+   *  once, so Delete / Backspace / Escape leave drawings alone without a page
+   *  reload; Shift / Ctrl / Cmd keep working from the pointer events. */
+  setKeyboard(on: boolean): void {
+    this.opts.keyboard = on;
+    if (on) this.attachKeyboard();
+    else this.detachKeyboard();
   }
   /** Replace the label hook after construction (e.g. a live language switch) and
    *  repaint; `undefined` restores the library defaults. */
@@ -452,6 +460,7 @@ export class DrawingManager {
   destroy(): void {
     this.endGesture();
     this.releaseChart(true);
+    this.detachKeyboard();
     for (const f of [...this.gestureOff]) f();
     for (const f of this.off) f();
     this.series.detachPrimitive(this.primitive as ISeriesPrimitive<Time>);
@@ -748,6 +757,22 @@ export class DrawingManager {
   private pointerMods(e: PointerEvent): void {
     this.ptrShift = !!e.shiftKey;
     this.ptrCtrl = !!(e.ctrlKey || e.metaKey);
+  }
+
+  /** Window keydown / keyup for Escape, Delete / Backspace and the modifiers (keyboard !== false). */
+  private attachKeyboard(): void {
+    if (this.keyOff.length) return;
+    const on = (e: Event) => this.onKey(e as KeyboardEvent);
+    window.addEventListener("keydown", on);
+    window.addEventListener("keyup", on);
+    this.keyOff = [
+      () => window.removeEventListener("keydown", on),
+      () => window.removeEventListener("keyup", on),
+    ];
+  }
+  private detachKeyboard(): void {
+    for (const off of this.keyOff) off();
+    this.keyOff = [];
   }
 
   private onKey(e: KeyboardEvent): void {

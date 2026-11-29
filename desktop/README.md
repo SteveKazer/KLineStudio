@@ -3,6 +3,12 @@
 Electron shell around the built `demo/` workbench. No dev server and no
 bundled market data — quotes come from the configured public data source.
 
+The window is frameless: the page draws its own title bar with minimise /
+maximise / close, and there is no native File / Edit / View menu. The loopback
+server listens on a fixed port (17823, then 17824… if that is taken) because
+`localStorage` is scoped to the origin — a random port on every launch would
+throw away the saved drawings, indicators and watchlists.
+
 ## Build locally
 
 From the repository root:

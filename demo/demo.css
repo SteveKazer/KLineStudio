@@ -12,9 +12,21 @@
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", Roboto, Ubuntu, sans-serif;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px var(--font); overflow: hidden; }
 body { display: flex; flex-direction: column; }
 button, input, select { font: inherit; color: inherit; }
+
+/* Frameless desktop window: our own title bar, draggable, with window buttons. */
+#titlebar { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 0 0 12px; background: #0b0b0b; border-bottom: 1px solid #1c1c1c; flex: none; -webkit-app-region: drag; user-select: none; }
+#titlebar[hidden] { display: none !important; }
+.tb-brand { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); letter-spacing: .2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tb-mark { color: var(--accent); font-size: 13px; }
+.tb-actions { margin-left: auto; display: flex; height: 100%; -webkit-app-region: no-drag; }
+.tb-btn { width: 44px; height: 100%; border: 0; background: none; color: #b9b9b9; font-size: 12px; line-height: 1; cursor: pointer; }
+.tb-btn:hover { background: #262626; color: #fff; }
+.tb-btn.close:hover { background: #d92b2b; color: #fff; }
+body.desktop #top { min-height: 40px; padding-top: 4px; padding-bottom: 4px; }
 
 #top { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; min-height: 46px; padding: 6px 10px; border-bottom: 4px solid #1a1a1a; flex: none; }
 .brand { display: flex; align-items: center; gap: 8px; margin-right: 12px; white-space: nowrap; }
@@ -42,7 +54,10 @@ button, input, select { font: inherit; color: inherit; }
 #sidebar-edge { display: none; width: 6px; flex: none; cursor: pointer; background: #141414; border-right: 1px solid var(--line); }
 #main.side-collapsed #sidebar-edge { display: block; }
 #main.side-peek #sidebar-edge { display: none; }
-#side-toggle { margin-left: auto; }
+#side-toggle { width: 22px; height: 22px; border: 1px solid var(--line); border-radius: 4px; background: none; color: var(--text); cursor: pointer; font-size: 15px; line-height: 1; }
+.side-head-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; }
+.side-icon { width: 22px; height: 22px; border: 1px solid var(--line); border-radius: 4px; background: none; color: var(--text); cursor: pointer; font-size: 13px; line-height: 1; }
+.side-icon:hover, #side-toggle:hover { background: var(--hover); }
 #workspace:empty::before { content: attr(data-empty); display: block; margin: 40px auto; color: var(--muted); font-size: 14px; }
 .side-head { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 8px; border-bottom: 1px solid var(--line); font-weight: 600; flex: none; }
 .side-head button { width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 4px; background: none; color: var(--text); cursor: pointer; font-size: 16px; line-height: 1; }
@@ -100,22 +115,34 @@ button, input, select { font: inherit; color: inherit; }
 .pane.active { border-color: var(--accent); }
 .pane-header { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 6px; border-bottom: 1px solid var(--line); flex: none; }
 .pane-header select, .pane-header input { height: 24px; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--menu); color: var(--text); }
-.pane-header .symbol-select { font-weight: 600; }
-.pane-header .pane-name { color: var(--muted); white-space: nowrap; }
-.pane-header .close-pane { margin-left: auto; width: 24px; height: 24px; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
+.pane-header .symbol-select { font-weight: 600; max-width: 150px; }
+.pane-header .pane-meta { display: flex; align-items: center; gap: 4px; margin-left: auto; min-width: 0; }
+.pane-header .chart-name { max-width: 240px; padding: 0 4px; border: 0; background: none; color: var(--text); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pane-header .chart-star { width: 24px; height: 24px; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer; }
+.pane-header .chart-star:hover { background: var(--hover); }
+.pane-header .chart-star.on { color: #f5c542; }
+.pane-header .close-pane { width: 24px; height: 24px; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; flex: none; }
 .pane-header .close-pane:hover { background: var(--hover); color: var(--text); }
 .pane-header .custom-period { display: none; align-items: center; gap: 4px; }
 .pane-header .custom-period.show { display: inline-flex; }
 .pane-header .custom-period input { width: 46px; }
 .pane-chart { flex: 1; min-height: 0; position: relative; }
-.chart { position: absolute; inset: 0; }
-.gap-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
-.chart-meta { position: absolute; z-index: 9; top: 6px; right: 70px; display: flex; align-items: center; gap: 6px; max-width: 55%; }
-.chart-name { padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; background: rgba(15, 15, 15, .78); color: var(--text); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chart-star { width: 26px; height: 24px; border: 1px solid var(--line); border-radius: 4px; background: rgba(15, 15, 15, .78); color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer; }
-.chart-star:hover { background: var(--hover); }
-.chart-star.on { color: #f5c542; }
+.chart { position: absolute; inset: 0; z-index: 1; }
+/* Above the chart canvases (which sit on their own z-index), below the legend
+ * and the selection toolbar. */
+.gap-layer { position: absolute; inset: 0; z-index: 3; pointer-events: none; overflow: hidden; }
+.chart-legend { position: absolute; z-index: 8; top: 6px; left: 8px; display: flex; flex-direction: column; gap: 2px; max-width: calc(100% - 150px); padding: 4px 7px; border-radius: 4px; background: rgba(12, 12, 12, .58); font-size: 11px; line-height: 1.45; color: var(--muted); pointer-events: none; }
+.chart-legend:empty { display: none; }
+.legend-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.legend-title { color: #9aa0a6; font-weight: 600; letter-spacing: .2px; }
+.legend-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.legend-item i { width: 6px; height: 6px; border-radius: 1px; flex: none; }
+.legend-name { color: var(--muted); }
+.legend-item b { color: var(--text); font-weight: 500; }
 .selbar { position: absolute; z-index: 10; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 3px; background: var(--menu); border-radius: 6px; box-shadow: 0 2px 10px rgba(0, 0, 0, .5); }
+/* The toolbar exists only while a line is selected: `display:flex` above would
+ * otherwise defeat the `hidden` attribute and leave an empty blob on the chart. */
+.selbar[hidden], .selbar:empty { display: none; }
 .selbar .title { padding: 0 10px; color: var(--muted); white-space: nowrap; }
 .selbar .tool { width: 34px; height: 30px; }
 .editor { position: absolute; z-index: 15; min-width: 140px; min-height: 30px; padding: 4px 6px; background: var(--menu); color: var(--text); border: 1px solid var(--accent); border-radius: 4px; outline: none; font: 14px var(--font); resize: both; }
@@ -139,8 +166,25 @@ button, input, select { font: inherit; color: inherit; }
 #status b { color: var(--text); font-weight: 600; }
 kbd { font: 11px var(--font); padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; color: var(--text); }
 
-#settings-dialog { width: min(600px, calc(100vw - 40px)); max-height: calc(100vh - 40px); overflow-y: auto; padding: 18px; background: var(--menu); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
+#settings-dialog { width: min(780px, calc(100vw - 40px)); max-height: calc(100vh - 40px); padding: 0; overflow: hidden; background: var(--menu); color: var(--text); border: 1px solid var(--line); border-radius: 10px; }
 #settings-dialog::backdrop { background: rgba(0,0,0,.65); }
+.settings-shell { display: grid; grid-template-columns: 152px minmax(0, 1fr); min-height: 440px; max-height: calc(100vh - 40px); }
+.settings-nav { display: flex; flex-direction: column; gap: 2px; padding: 14px 8px; border-right: 1px solid var(--line); background: #151515; }
+.nav-item { padding: 9px 12px; border: 0; border-radius: 5px; background: none; color: var(--muted); text-align: left; cursor: pointer; }
+.nav-item:hover { background: var(--hover); color: var(--text); }
+.nav-item.active { background: rgba(41, 98, 255, .18); color: var(--text); font-weight: 600; }
+.settings-body { display: flex; flex-direction: column; min-width: 0; padding: 16px 20px; overflow-y: auto; }
+.settings-pane h3 { margin: 0 0 12px; font-size: 15px; }
+.settings-pane .dialog-actions { justify-content: flex-start; }
+.setting-check { display: flex; align-items: center; gap: 8px; margin: 2px 0 6px; }
+.setting-check input { width: 15px; height: 15px; padding: 0; accent-color: var(--accent); }
+.setting-note { margin: 2px 0 14px; }
+.shortcut-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.shortcut-table th { padding: 6px 8px; border-bottom: 1px solid var(--line); color: var(--muted); font-weight: 500; text-align: left; }
+.shortcut-table td { padding: 8px; border-bottom: 1px solid #1d1d1d; vertical-align: top; }
+.shortcut-table td:first-child { width: 132px; white-space: nowrap; }
+.shortcut-table.off td:last-child { color: var(--muted); }
+.btn.small { height: 28px; padding: 0 10px; border: 1px solid var(--line); }
 #settings-dialog h3 { margin: 0 0 10px; }
 .settings-section { padding: 10px 0; border-top: 1px solid var(--line); }
 .settings-section h4 { margin: 0 0 8px; font-size: 13px; font-weight: 600; }

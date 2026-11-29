@@ -7,6 +7,14 @@
   <link rel="stylesheet" href="./demo.css" />
 </head>
 <body>
+  <div id="titlebar" hidden>
+    <span class="tb-brand"><span class="tb-mark">▤</span><span data-i18n="appTitle"></span></span>
+    <div class="tb-actions">
+      <button id="win-min" class="tb-btn" data-i18n-title="minimizeWindow">&#8211;</button>
+      <button id="win-max" class="tb-btn" data-i18n-title="maximizeWindow">&#9723;</button>
+      <button id="win-close" class="tb-btn close" data-i18n-title="closeWindow">&#10005;</button>
+    </div>
+  </div>
   <header id="top">
     <button id="new-pane" class="btn" data-i18n-title="titleNewPane"><span data-i18n="newPane"></span></button>
     <div class="ctl-group" data-i18n-title="titleGaps">
@@ -30,13 +38,18 @@
     <button id="export" class="btn icon" data-i18n-title="titleExport"></button>
     <button id="import" class="btn icon" data-i18n-title="titleImport"></button>
     <label class="btn chn-ctl" data-i18n-title="titleLanguage"><select id="language"><option value="zh">中文</option><option value="en">English</option></select></label>
-    <button id="keyboard-off" class="btn" data-i18n-title="titleKeyboard"></button>
     <button id="settings-btn" class="btn" data-i18n-title="titleSettings"><span data-i18n="settings"></span></button>
     <input type="file" id="workspaceFile" accept="application/json,.json" hidden />
   </header>
   <div id="main">
     <aside id="sidebar">
-      <div class="side-head"><span data-i18n="indexGroup"></span><button id="side-toggle" title="" data-i18n-title="collapseSidebar">«</button></div>
+      <div class="side-head">
+        <span data-i18n="watchlist"></span>
+        <span class="side-head-actions">
+          <button id="add-group" class="side-icon" data-i18n-title="newGroup">＋</button>
+          <button id="side-toggle" data-i18n-title="collapseSidebar">«</button>
+        </span>
+      </div>
       <div class="side-search"><input id="symbol-search" type="search" autocomplete="off" spellcheck="false" /><div id="search-results" hidden></div></div>
       <div id="watchlist"></div>
     </aside>
@@ -77,34 +90,70 @@
   </dialog>
 
   <dialog id="settings-dialog">
-    <h3 data-i18n="settings"></h3>
-    <section class="settings-section">
-      <h4 data-i18n="dataSource"></h4>
-      <p class="dialog-note" data-i18n="dataSourceTip"></p>
-      <label class="data-row"><span data-i18n="dataProvider"></span><select id="data-provider">
-        <option value="eastmoney" data-i18n="providerEastmoney"></option>
-        <option value="custom" data-i18n="providerCustom"></option>
-      </select></label>
-      <label class="data-row"><span data-i18n="url"></span><input id="data-url" type="text" spellcheck="false" /></label>
-      <button id="data-apply" class="btn primary"></button>
-    </section>
-    <section class="settings-section">
-      <h4>WebDAV</h4>
-      <p class="dialog-note" data-i18n="webdavTitle"></p>
-      <label class="data-row"><span data-i18n="url"></span><input id="dav-url" type="url" placeholder="https://dav.example.com" /></label>
-      <label class="data-row"><span data-i18n="path"></span><input id="dav-path" type="text" placeholder="kline/workbench.json" /></label>
-      <label class="data-row"><span data-i18n="username"></span><input id="dav-user" type="text" autocomplete="username" /></label>
-      <label class="data-row"><span data-i18n="password"></span><input id="dav-password" type="password" autocomplete="current-password" /></label>
-      <div class="dialog-actions">
-        <button id="dav-upload" class="btn"></button>
-        <button id="dav-download" class="btn"></button>
+    <div class="settings-shell">
+      <nav class="settings-nav">
+        <button type="button" class="nav-item active" data-pane="general" data-i18n="settingsGeneral"></button>
+        <button type="button" class="nav-item" data-pane="shortcuts" data-i18n="settingsShortcuts"></button>
+        <button type="button" class="nav-item" data-pane="data" data-i18n="settingsData"></button>
+        <button type="button" class="nav-item" data-pane="webdav" data-i18n="settingsWebdav"></button>
+        <button type="button" class="nav-item" data-pane="about" data-i18n="settingsAbout"></button>
+      </nav>
+      <div class="settings-body">
+        <section class="settings-pane" data-pane="general">
+          <h3 data-i18n="settingsGeneral"></h3>
+          <label class="setting-row"><span data-i18n="language"></span><select id="settings-language">
+            <option value="zh">中文</option><option value="en">English</option>
+          </select></label>
+          <p class="dialog-note setting-note" data-i18n="autoSaveOn"></p>
+          <div class="setting-row">
+            <span data-i18n="workspace"></span>
+            <button id="reset-workspace" class="btn small" type="button" data-i18n="resetWorkspace"></button>
+          </div>
+          <p class="dialog-note" data-i18n="resetWorkspaceHint"></p>
+        </section>
+
+        <section class="settings-pane" data-pane="shortcuts" hidden>
+          <h3 data-i18n="settingsShortcuts"></h3>
+          <label class="setting-check"><input type="checkbox" id="shortcut-enabled" /><span data-i18n="shortcutEnable"></span></label>
+          <p class="dialog-note" data-i18n="shortcutHint"></p>
+          <table class="shortcut-table">
+            <thead><tr><th data-i18n="shortcutKey"></th><th data-i18n="shortcutAction"></th></tr></thead>
+            <tbody id="shortcut-rows"></tbody>
+          </table>
+        </section>
+
+        <section class="settings-pane" data-pane="data" hidden>
+          <h3 data-i18n="settingsData"></h3>
+          <p class="dialog-note" data-i18n="dataSourceTip"></p>
+          <label class="data-row"><span data-i18n="dataProvider"></span><select id="data-provider">
+            <option value="eastmoney" data-i18n="providerEastmoney"></option>
+            <option value="custom" data-i18n="providerCustom"></option>
+          </select></label>
+          <label class="data-row"><span data-i18n="url"></span><input id="data-url" type="text" spellcheck="false" /></label>
+          <div class="dialog-actions"><button id="data-apply" class="btn primary" type="button"></button></div>
+        </section>
+
+        <section class="settings-pane" data-pane="webdav" hidden>
+          <h3 data-i18n="settingsWebdav"></h3>
+          <p class="dialog-note" data-i18n="webdavTitle"></p>
+          <label class="data-row"><span data-i18n="url"></span><input id="dav-url" type="url" placeholder="https://dav.example.com" /></label>
+          <label class="data-row"><span data-i18n="path"></span><input id="dav-path" type="text" placeholder="kline/workbench.json" /></label>
+          <label class="data-row"><span data-i18n="username"></span><input id="dav-user" type="text" autocomplete="username" /></label>
+          <label class="data-row"><span data-i18n="password"></span><input id="dav-password" type="password" autocomplete="current-password" /></label>
+          <div class="dialog-actions">
+            <button id="dav-upload" class="btn" type="button"></button>
+            <button id="dav-download" class="btn" type="button"></button>
+          </div>
+        </section>
+
+        <section class="settings-pane" data-pane="about" hidden>
+          <h3 data-i18n="settingsAbout"></h3>
+          <div class="setting-links"><a id="github" target="_blank" rel="noopener" data-i18n-title="titleGithub">GitHub</a><a id="contact" target="_blank" rel="noopener" data-i18n-title="titleContact"><span data-i18n="contact"></span></a><span id="version" class="badge"></span></div>
+        </section>
+
+        <div class="dialog-actions"><button id="settings-close" class="btn" type="button"></button></div>
       </div>
-    </section>
-    <section class="settings-section">
-      <h4 data-i18n="about"></h4>
-      <div class="setting-links"><a id="github" target="_blank" rel="noopener" data-i18n-title="titleGithub">GitHub</a><a id="contact" target="_blank" rel="noopener" data-i18n-title="titleContact"><span data-i18n="contact"></span></a><span id="version" class="badge"></span></div>
-    </section>
-    <div class="dialog-actions"><button id="settings-close" class="btn"></button></div>
+    </div>
   </dialog>
   <script type="module" src="./demo.ts"></script>
 </body>

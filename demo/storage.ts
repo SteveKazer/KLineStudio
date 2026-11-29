@@ -16,8 +16,22 @@ export type PaneSnapshot = {
   srOn?: boolean;
   srCount?: number;
   drawings: unknown[];
-  /** Drawings kept per symbol so switching symbols never mixes lines. */
+  /** Drawings keyed by `symbol` (shared) or `symbol|periodId` (per period). */
   drawingsBySymbol?: Record<string, unknown[]>;
+};
+
+/** Workbench-wide switches, restored on the next launch. */
+export type WorkbenchSettings = {
+  priceLine: boolean;
+  /** Keep the same drawings on every period of a symbol. */
+  periodSync: boolean;
+  /** Drawing keyboard shortcuts (Escape / Delete / Backspace). */
+  keyboard: boolean;
+  gapsOn: boolean;
+  gapCount: number;
+  srOn: boolean;
+  srCount: number;
+  sidebarCollapsed: boolean;
 };
 
 export type WorkspaceSnapshot = {
@@ -30,6 +44,9 @@ export type WorkspaceSnapshot = {
   dataSource?: DataSourceConfig;
   /** Whether the last-close price line is drawn on each candlestick series. */
   priceLine?: boolean;
+  settings?: WorkbenchSettings;
+  /** The active pane, so the same chart is focused after a restart. */
+  activePane?: string;
 };
 
 export type WebDavConfig = { url: string; path: string; user: string; password: string };
@@ -98,3 +115,36 @@ export function downloadSnapshot(snapshot: WorkspaceSnapshot, filename: string):
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/* ── Local autosave: the workspace survives a restart or a reload ─────────── */
+
+const WORKSPACE_KEY = "lwcd.workspace";
+
+/** The last autosaved workspace (raw), or null when there is none / it is corrupt. */
+export function loadLocalWorkspace(): unknown | null {
+  try {
+    const raw = localStorage.getItem(WORKSPACE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveLocalWorkspace(snapshot: WorkspaceSnapshot): boolean {
+  try {
+    localStorage.setItem(WORKSPACE_KEY, JSON.stringify(snapshot));
+    return true;
+  } catch {
+    // A quota error must never break drawing.
+    return false;
+  }
+}
+
+export function clearLocalWorkspace(): void {
+  try {
+    localStorage.removeItem(WORKSPACE_KEY);
+  } catch {
+    // Nothing to clear.
+  }
+}
+

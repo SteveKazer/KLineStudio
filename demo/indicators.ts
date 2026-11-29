@@ -348,13 +348,17 @@ function dmi(candles: Candle[], period: number): { pdi: Nullable; mdi: Nullable;
   return { pdi, mdi, adx };
 }
 
-function obv(candles: Candle[]): number[] {
+function volumeOf(candles: Candle[]): number[] {
+  return candles.map((c) => (typeof c.volume === "number" && Number.isFinite(c.volume) ? c.volume : 0));
+}
+
+function obv(candles: Candle[], volume: number[]): number[] {
   let total = 0;
   const out: number[] = [];
   for (let i = 0; i < candles.length; i++) {
     if (i > 0) {
       const diff = Number(candles[i].close) - Number(candles[i - 1].close);
-      total += Math.sign(diff) * syntheticVolume([candles[i]])[0];
+      total += Math.sign(diff) * volume[i];
     }
     out.push(total);
   }
@@ -382,20 +386,50 @@ function psy(candles: Candle[], period: number): Nullable {
   });
 }
 
-function syntheticVolume(candles: Candle[]): number[] {
-  return candles.map((c) => {
-    const range = Math.abs(Number(c.close) - Number(c.open)) / Math.max(Number(c.open), 0.0001);
-    return Math.round(500000 + range * 8000000 + (Number(c.time) % 997) * 1200);
-  });
-}
+/** One plotted line kept for the on-chart legend (name + colour + values). */
+export type LegendSeries = { name: string; color: string; values: Nullable; volume?: boolean };
+/** A legend entry resolved at one bar: name, colour and the value to print. */
+export type LegendValue = { name: string; color: string; value: number; volume?: boolean };
+export type LegendRow = { title: string; items: LegendValue[] };
 
 export class IndicatorLayer {
   private series: Array<ISeriesApi<SeriesType>> = [];
+  private times: number[] = [];
+  private rows: Array<{ title: string; items: LegendSeries[] }> = [];
+  private volumes: number[] = [];
 
   constructor(private readonly chart: IChartApi) {}
 
+  /** Legend values for a bar time (the last bar when the time is unknown / off data). */
+  valuesAt(time?: unknown): LegendRow[] {
+    if (!this.rows.length) return [];
+    let index = this.times.length - 1;
+    if (time != null) {
+      const target = Number(time);
+      if (Number.isFinite(target)) {
+        const found = this.times.indexOf(target);
+        if (found >= 0) index = found;
+      }
+    }
+    if (index < 0) return [];
+    const out: LegendRow[] = [];
+    for (const row of this.rows) {
+      const items: LegendValue[] = [];
+      for (const item of row.items) {
+        const value = item.values[index];
+        if (value == null || !Number.isFinite(value)) continue;
+        items.push({ name: item.name, color: item.color, value, volume: item.volume });
+      }
+      if (items.length) out.push({ title: row.title, items });
+    }
+    return out;
+  }
+
   update(candles: Candle[], config: IndicatorConfig): void {
     this.clear();
+    this.times = candles.map((c) => Number(c.time));
+    this.volumes = volumeOf(candles);
+    this.rows = [];
     const activeSubs = SUB_INDICATORS.filter((key) => config[key].enabled);
     if (!activeSubs.length || !candles.length) {
       this.chart.priceScale("right").applyOptions({ scaleMargins: { top: 0.1, bottom: 0.1 } });
@@ -403,6 +437,9 @@ export class IndicatorLayer {
     if (!candles.length) return;
     const closes = candles.map((c) => Number(c.close));
     const times = candles.map((c) => c.time);
+    const legend = (title: string, items: LegendSeries[]): void => {
+      if (items.some((item) => item.values.some((v) => v != null))) this.rows.push({ title, items });
+    };
     const line = (values: Nullable, color: string, scaleId?: string, width = 1) => {
       const data = values.flatMap((v, i) => v == null || !Number.isFinite(v) ? [] : [{ time: times[i], value: v }]);
       if (!data.length) return;
@@ -430,33 +467,56 @@ export class IndicatorLayer {
     };
 
     if (config.ma.enabled) {
+      const items: LegendSeries[] = [];
       config.ma.lines.forEach((row, i) => {
-        if (row.enabled) line(sma(closes, row.period), MA_COLORS[i % MA_COLORS.length]);
+        if (!row.enabled) return;
+        const values = sma(closes, row.period);
+        const color = MA_COLORS[i % MA_COLORS.length];
+        line(values, color);
+        items.push({ name: `MA${row.period}`, color, values });
       });
+      legend("MA", items);
     }
 
     if (config.boll.enabled) {
       const mid = sma(closes, config.boll.period);
       const dev = stddev(closes, config.boll.period);
+      const upper = mid.map((v, i) => v == null ? null : v + config.boll.mult * dev[i]!);
+      const lower = mid.map((v, i) => v == null ? null : v - config.boll.mult * dev[i]!);
       line(mid, "#f5a623");
-      line(mid.map((v, i) => v == null ? null : v + config.boll.mult * dev[i]!), "#2962ff");
-      line(mid.map((v, i) => v == null ? null : v - config.boll.mult * dev[i]!), "#2962ff");
+      line(upper, "#2962ff");
+      line(lower, "#2962ff");
+      legend("BOLL", [
+        { name: "MID", color: "#f5a623", values: mid },
+        { name: "UPPER", color: "#2962ff", values: upper },
+        { name: "LOWER", color: "#2962ff", values: lower },
+      ]);
     }
 
     if (config.expma.enabled) {
-      line(ema(closes, config.expma.fast), "#f5a623");
-      line(ema(closes, config.expma.slow), "#2962ff");
+      const fast = ema(closes, config.expma.fast);
+      const slow = ema(closes, config.expma.slow);
+      line(fast, "#f5a623");
+      line(slow, "#2962ff");
+      legend("EXPMA", [
+        { name: `EMA${config.expma.fast}`, color: "#f5a623", values: fast },
+        { name: `EMA${config.expma.slow}`, color: "#2962ff", values: slow },
+      ]);
     }
 
     if (config.sar.enabled) {
       const points = sar(candles, config.sar.step, config.sar.max);
       line(points.up, "#f23645");
       line(points.down, "#089981");
+      legend("SAR", [
+        { name: "SAR↑", color: "#f23645", values: points.up },
+        { name: "SAR↓", color: "#089981", values: points.down },
+      ]);
     }
 
     if (config.volume.enabled) {
       const scaleId = "ind-vol";
-      const volumes = syntheticVolume(candles);
+      const volumes = this.volumes;
       const s = this.chart.addSeries(HistogramSeries, {
         priceScaleId: scaleId, priceFormat: { type: "volume" }, priceLineVisible: false, lastValueVisible: false,
       });
@@ -467,6 +527,7 @@ export class IndicatorLayer {
         color: Number(c.close) >= Number(c.open) ? "rgba(242,54,69,0.65)" : "rgba(8,153,129,0.65)",
       })));
       this.series.push(s);
+      legend("VOL", [{ name: "VOL", color: "#8c8c8c", values: volumes, volume: true }]);
     }
 
     if (config.macd.enabled) {
@@ -475,17 +536,23 @@ export class IndicatorLayer {
       const slow = ema(closes, config.macd.slow);
       const dif = fast.map((v, i) => v - slow[i]);
       const dea = ema(dif, config.macd.signal);
+      const hist = dif.map((v, i) => (v - dea[i]) * 2);
       const s = this.chart.addSeries(HistogramSeries, {
         priceScaleId: scaleId, priceLineVisible: false, lastValueVisible: false,
       });
       setMargins(scaleId);
       s.setData(dif.map((v, i) => ({
-        time: times[i], value: (v - dea[i]) * 2,
+        time: times[i], value: hist[i],
         color: v - dea[i] >= 0 ? "rgba(242,54,69,0.75)" : "rgba(8,153,129,0.75)",
       })));
       this.series.push(s);
       line(dif, "#f5a623", scaleId);
       line(dea, "#2962ff", scaleId);
+      legend(`MACD(${config.macd.fast},${config.macd.slow},${config.macd.signal})`, [
+        { name: "DIF", color: "#f5a623", values: dif },
+        { name: "DEA", color: "#2962ff", values: dea },
+        { name: "MACD", color: "#b07cff", values: hist },
+      ]);
     }
 
     if (config.kdj.enabled) {
@@ -495,29 +562,40 @@ export class IndicatorLayer {
       line(values.d, "#2962ff", scaleId);
       line(values.j, "#b07cff", scaleId);
       setMargins(scaleId);
+      legend(`KDJ(${config.kdj.period},${config.kdj.k},${config.kdj.d})`, [
+        { name: "K", color: "#f5a623", values: values.k },
+        { name: "D", color: "#2962ff", values: values.d },
+        { name: "J", color: "#b07cff", values: values.j },
+      ]);
     }
 
     if (config.rsi.enabled) {
       const scaleId = "ind-rsi";
-      line(rsi(closes, config.rsi.period), "#b07cff", scaleId);
+      const values = rsi(closes, config.rsi.period);
+      line(values, "#b07cff", scaleId);
       line(closes.map(() => 70), "rgba(140,140,140,0.5)", scaleId);
       line(closes.map(() => 30), "rgba(140,140,140,0.5)", scaleId);
       setMargins(scaleId);
+      legend(`RSI(${config.rsi.period})`, [{ name: "RSI", color: "#b07cff", values }]);
     }
 
     if (config.bias.enabled) {
       const scaleId = "ind-bias";
-      line(bias(candles, config.bias.period), "#f5a623", scaleId);
+      const values = bias(candles, config.bias.period);
+      line(values, "#f5a623", scaleId);
       line(closes.map(() => 0), "rgba(140,140,140,0.5)", scaleId);
       setMargins(scaleId);
+      legend(`BIAS(${config.bias.period})`, [{ name: "BIAS", color: "#f5a623", values }]);
     }
 
     if (config.cci.enabled) {
       const scaleId = "ind-cci";
-      line(cci(candles, config.cci.period), "#f5a623", scaleId);
+      const values = cci(candles, config.cci.period);
+      line(values, "#f5a623", scaleId);
       line(closes.map(() => 100), "rgba(140,140,140,0.5)", scaleId);
       line(closes.map(() => -100), "rgba(140,140,140,0.5)", scaleId);
       setMargins(scaleId);
+      legend(`CCI(${config.cci.period})`, [{ name: "CCI", color: "#f5a623", values }]);
     }
 
     if (config.dmi.enabled) {
@@ -527,33 +605,47 @@ export class IndicatorLayer {
       line(values.mdi, "#089981", scaleId);
       line(values.adx, "#f5a623", scaleId);
       setMargins(scaleId);
+      legend(`DMI(${config.dmi.period})`, [
+        { name: "PDI", color: "#f23645", values: values.pdi },
+        { name: "MDI", color: "#089981", values: values.mdi },
+        { name: "ADX", color: "#f5a623", values: values.adx },
+      ]);
     }
 
     if (config.obv.enabled) {
       const scaleId = "ind-obv";
-      line(obv(candles), "#2962ff", scaleId);
+      const values = obv(candles, this.volumes);
+      line(values, "#2962ff", scaleId);
       setMargins(scaleId);
+      legend("OBV", [{ name: "OBV", color: "#2962ff", values }]);
     }
 
     if (config.wr.enabled) {
       const scaleId = "ind-wr";
-      line(wr(candles, config.wr.period), "#b07cff", scaleId);
+      const values = wr(candles, config.wr.period);
+      line(values, "#b07cff", scaleId);
       line(closes.map(() => -20), "rgba(140,140,140,0.5)", scaleId);
       line(closes.map(() => -80), "rgba(140,140,140,0.5)", scaleId);
       setMargins(scaleId);
+      legend(`WR(${config.wr.period})`, [{ name: "WR", color: "#b07cff", values }]);
     }
 
     if (config.psy.enabled) {
       const scaleId = "ind-psy";
-      line(psy(candles, config.psy.period), "#f5a623", scaleId);
+      const values = psy(candles, config.psy.period);
+      line(values, "#f5a623", scaleId);
       line(closes.map(() => 50), "rgba(140,140,140,0.5)", scaleId);
       setMargins(scaleId);
+      legend(`PSY(${config.psy.period})`, [{ name: "PSY", color: "#f5a623", values }]);
     }
   }
 
   clear(): void {
     for (const s of this.series) this.chart.removeSeries(s);
     this.series = [];
+    this.rows = [];
+    this.times = [];
+    this.volumes = [];
   }
 
   destroy(): void {

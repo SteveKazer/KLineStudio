@@ -65,6 +65,7 @@ async function loadCustom(
       high: Number(r.high),
       low: Number(r.low),
       close: Number(r.close),
+      volume: Number.isFinite(Number(r.volume)) ? Number(r.volume) : undefined,
     }))
     .filter((c) => Number.isFinite(Number(c.time)) && [c.open, c.high, c.low, c.close].every(Number.isFinite))
     .sort((a, b) => Number(a.time) - Number(b.time));

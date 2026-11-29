@@ -98,8 +98,12 @@ export function parseKlines(rows: unknown): RawCandle[] {
     const close = Number(parts[2]);
     const high = Number(parts[3]);
     const low = Number(parts[4]);
+    const volume = Number(parts[5]);
     if (![time, open, close, high, low].every(Number.isFinite)) continue;
-    out.push({ time, open, high: Math.max(high, open, close), low: Math.min(low, open, close), close });
+    out.push({
+      time, open, high: Math.max(high, open, close), low: Math.min(low, open, close), close,
+      volume: Number.isFinite(volume) ? volume : undefined,
+    });
   }
   return out;
 }
@@ -123,6 +127,7 @@ export function groupCandles(rows: RawCandle[], group: number, intraday: boolean
       bucket.high = Math.max(bucket.high, c.high);
       bucket.low = Math.min(bucket.low, c.low);
       bucket.close = c.close;
+      if (c.volume != null) bucket.volume = (bucket.volume ?? 0) + c.volume;
       taken++;
     }
     if (taken >= n && bucket) {

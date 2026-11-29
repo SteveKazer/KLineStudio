@@ -4,6 +4,50 @@
 
 ### Added (fork)
 
+- Sidebar groups are back: the built-in **指数组合** starts with 上证指数 /
+  深证成指 / 创业板指, and **＋** in the sidebar header creates more groups.
+  Every group header has ＋ (add the chart's symbol), ✎ rename and × delete;
+  the star on a chart toggles membership of 指数组合.
+- **Period sync** button in the drawing rail (right under delete), off by
+  default: off, every period keeps its own lines; on, one set of lines is
+  shared by every period of the same symbol. Saved with the workspace.
+- Settings is a two-column dialog: 常规 / 快捷键 / 数据源 / WebDAV / 关于 on the
+  left, the matching fields on the right. The shortcuts tab lists every
+  drawing key and switches them on or off **without reloading the page**
+  (`DrawingManager.setKeyboard`).
+- The whole workspace (panes, drawings, indicators, groups, data source,
+  switches) autosaves to `localStorage` and is restored on the next start,
+  including in the desktop app, whose loopback port is now fixed so the
+  storage origin stays the same.
+- Indicator legend at the chart's top-left: names plus the value at the
+  crosshair bar for MA / BOLL / EXPMA / SAR / VOL / MACD / KDJ / RSI / BIAS /
+  CCI / DMI / OBV / WR / PSY. Volume is the real East Money volume (`f56`),
+  not a synthetic series.
+- Gaps are drawn as light grey-white dashed bands over the gap, extending to
+  where price fills them, each labelled with its price range.
+- Real data column `volume` in the East Money and custom-API candles.
+
+### Fixed (fork)
+
+- The empty selection bar no longer leaves a dark blob on the canvas:
+  `.selbar { display:flex }` used to defeat the `hidden` attribute. The bar is
+  shown only while a line is actually selected and disappears on a click on
+  empty space, a period/symbol change or a data reload.
+- Right-click on empty space cancels a pending placement and disarms the
+  tool instead of opening an empty menu.
+- Each pane header now carries the full symbol name + star next to its close
+  button, and the duplicated "000001 · 1日" label is gone; the symbol picker
+  shows the code only.
+- The desktop window is frameless with a self-drawn title bar and no native
+  File / Edit / View menu.
+
+### Added
+
+- `DrawingManager.setKeyboard(on)`: attach / detach the window key listener at
+  runtime, so a host can offer a shortcuts switch without a page reload.
+
+### Added (fork, earlier)
+
 - The three A-share indices are the only built-in symbols (`demo/symbols.ts`):
   上证指数 (1.000001), 深证成指 (0.399001), 创业板指 (0.399006), with full
   zh/en names shown at each chart's top-right beside a star button. The symbol

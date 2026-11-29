@@ -311,6 +311,7 @@ function openWatchMenu(x: number, y: number, group: WatchGroup, symbol: string):
       }
       renderWatchlist();
       refreshAllHeaders();
+      refreshQuotes();
       scheduleSave();
     }));
   }
@@ -840,6 +841,7 @@ function makeGroupBlock(group: WatchGroup): HTMLElement {
         flash(t(lang, "addedToGroupShort", { name: groupTitle(group) }));
         renderWatchlist();
         refreshAllHeaders();
+        refreshQuotes();
         scheduleSave();
       } else {
         flash(t(lang, "alreadyInGroup", { name: groupTitle(group) }));

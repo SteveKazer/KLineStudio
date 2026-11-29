@@ -23,6 +23,14 @@ const isMac = process.platform === "darwin";
 const PREFERRED_PORT = 17823;
 const PORT_TRIES = 8;
 
+/*
+ * One window only. A second instance would fail to bind the fixed port, fall
+ * back to another one, and end up with a different origin — i.e. a workspace
+ * that looks empty even though the first window still has everything.
+ */
+const primary = app.requestSingleInstanceLock();
+if (!primary) app.quit();
+
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -131,13 +139,21 @@ function wireWindowIpc() {
   });
 }
 
-app.whenReady().then(async () => {
+if (primary) app.whenReady().then(async () => {
   // No native menu bar: the workbench brings its own controls.
   Menu.setApplicationMenu(null);
   wireWindowIpc();
   await serve(path.join(__dirname, "app"));
   createWindow(serverPort);
   app.on("activate", () => { if (!mainWindow) createWindow(serverPort); });
+});
+
+// A second launch focuses the running window instead of opening a new origin.
+app.on("second-instance", () => {
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
 });
 
 app.on("before-quit", () => { if (server) server.close(); });

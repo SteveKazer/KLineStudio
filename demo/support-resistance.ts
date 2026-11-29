@@ -68,6 +68,7 @@ export class SupportResistanceLayer {
   private lines: IPriceLine[] = [];
   private levels: SRLevel[] = [];
   private readonly redraw: () => void;
+  private readonly resize: ResizeObserver | null;
 
   constructor(
     private readonly layer: HTMLElement,
@@ -76,7 +77,8 @@ export class SupportResistanceLayer {
   ) {
     this.redraw = () => this.draw();
     chart.timeScale().subscribeVisibleLogicalRangeChange(this.redraw);
-    new ResizeObserver(() => this.draw()).observe(layer);
+    this.resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => this.draw());
+    this.resize?.observe(layer);
   }
 
   update(candles: Candle[], count: number, visible: boolean, lang: Lang): void {
@@ -139,6 +141,7 @@ export class SupportResistanceLayer {
 
   destroy(): void {
     this.clear();
+    this.resize?.disconnect();
     this.chart.timeScale().unsubscribeVisibleLogicalRangeChange(this.redraw);
   }
 }

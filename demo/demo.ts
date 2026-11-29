@@ -1666,21 +1666,31 @@ function openStyleDialog(pane: Pane): void {
   // 改颜色 no longer needs an extra click to become visible.
   root.oninput = previewStyle;
   root.onchange = previewStyle;
-  main.hex.focus();
   $<HTMLDialogElement>("style-dialog").showModal();
+  main.hex.focus();
+  main.hex.select();
 }
 
-/** The style dialog's current controls as a patch. */
+/** A full `#rrggbb` or null while the user is still typing one. */
+function readHexColor(id: string): string | null {
+  const value = $<HTMLInputElement>(id)?.value.trim() ?? "";
+  return /^#[0-9a-f]{6}$/i.test(value) ? value : null;
+}
+
+/** The style dialog's current controls as a patch. A half-typed colour is left
+ *  out, so previewing never flashes an unintended default. */
 function stylePatchFromForm(): StylePatch {
   const patch: StylePatch = {
-    color: hexColor($<HTMLInputElement>("style-color").value),
     lineStyle: $<HTMLSelectElement>("style-line").value as StylePatch["lineStyle"],
     width: Math.max(1, Math.min(12, Math.floor(Number($<HTMLInputElement>("style-width").value) || 1))),
   };
+  const color = readHexColor("style-color");
+  if (color) patch.color = color;
   const root = $("style-fields");
   if (root.dataset.channel) {
     patch.fillBackground = $<HTMLInputElement>("style-fill").checked;
-    patch.backgroundColor = hexColor($<HTMLInputElement>("style-bg").value);
+    const background = readHexColor("style-bg");
+    if (background) patch.backgroundColor = background;
     patch.transparency = Math.max(0, Math.min(100, Number($<HTMLInputElement>("style-trans").value) || 0));
     if (root.dataset.multi) {
       patch.channelCount = Math.max(1, Math.min(50, Math.floor(Number($<HTMLInputElement>("style-channels").value) || 2)));

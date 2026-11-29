@@ -4,13 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title data-i18n="appTitle"></title>
+  <link rel="icon" href="./app-icon.png" />
   <link rel="stylesheet" href="./demo.css" />
 </head>
 <body>
   <!-- data-tauri-drag-region: Tauri's WebView ignores -webkit-app-region, so
        the frameless window needs this attribute to be draggable. -->
   <div id="titlebar" hidden data-tauri-drag-region>
-    <span class="tb-brand" data-tauri-drag-region><span class="tb-mark">▤</span><span data-i18n="appTitle"></span></span>
+    <span class="tb-brand" data-tauri-drag-region><img class="tb-mark" src="./app-icon.png" alt="" /><span data-i18n="appTitle"></span></span>
     <div class="tb-actions">
       <button id="win-min" class="tb-btn" data-i18n-title="minimizeWindow">&#8211;</button>
       <button id="win-max" class="tb-btn" data-i18n-title="maximizeWindow">&#9723;</button>
@@ -35,7 +36,6 @@
     </select></label>
     <button id="invert" class="btn" data-i18n-title="titleInvert"><span data-i18n="invert"></span></button>
     <button id="price-line" class="btn" data-i18n-title="titlePriceLine"><span data-i18n="priceLine"></span></button>
-    <button id="fullscreen" class="btn" data-i18n-title="titleFullscreen"></button>
     <div class="spacer"></div>
     <button id="export" class="btn icon" data-i18n-title="titleExport"></button>
     <button id="import" class="btn icon" data-i18n-title="titleImport"></button>
@@ -61,6 +61,7 @@
     <div id="workspace"></div>
     <div id="flyout" role="menu" hidden></div>
     <div id="context-menu" role="menu" hidden></div>
+    <div id="watch-menu" role="menu" hidden></div>
     <div id="tooltip" role="tooltip" hidden></div>
   </div>
   <footer id="status">

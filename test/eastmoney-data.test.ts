@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { customPeriod, periodFromId } from "../demo/data";
 import {
-  eastmoneySecid, fetchEastmoneyCandles, groupCandles,
+  eastmoneySecid, fetchEastmoneyCandles, fetchEastmoneyQuotes, groupCandles,
   kltForPeriod, parseKlines, resolveEastmoneySymbol, searchEastmoney,
 } from "../demo/eastmoney";
 import { normalizeDataSource } from "../demo/provider";
@@ -112,6 +112,39 @@ describe("East Money aggregated search", () => {
     expect(await resolveEastmoneySymbol("AAPL", transport)).toBe("105.AAPL");
     expect(await resolveEastmoneySymbol("600519", transport)).toBe("1.600519");
     expect(transport).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("East Money watchlist quotes", () => {
+  it("batches every symbol into one request and reads price/change/percent", async () => {
+    const fetcher = vi.fn(async (_url: string) => jsonResponse({
+      data: { diff: [
+        { f2: 3606.49, f3: 3.73, f4: 129.61, f12: "000001", f13: 1 },
+        { f2: 10814.02, f3: -1.2, f4: -131.4, f12: "399001", f13: 0 },
+      ] },
+    }));
+    const quotes = await fetchEastmoneyQuotes(["1.000001", "0.399001"], fetcher);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(String(fetcher.mock.calls[0][0])).toContain("secids=1.000001,0.399001");
+    expect(quotes.get("1.000001")).toEqual({ price: 3606.49, change: 129.61, percent: 3.73 });
+    expect(quotes.get("0.399001")).toEqual({ price: 10814.02, change: -131.4, percent: -1.2 });
+  });
+
+  it("skips unknown and malformed rows instead of throwing", async () => {
+    const fetcher = vi.fn(async (_url: string) => jsonResponse({
+      data: { diff: [
+        { f2: 10, f3: 1, f4: 0.1, f12: "600519", f13: 1 },
+        { f2: "-", f3: "-", f4: "-", f12: "000002", f13: 0 },
+      ] },
+    }));
+    const quotes = await fetchEastmoneyQuotes(["1.600519", "0.000002", "AAPL"], fetcher);
+    expect([...quotes.keys()]).toEqual(["1.600519"]);
+  });
+
+  it("does not call the endpoint when no code has a market id", async () => {
+    const fetcher = vi.fn(async (_url: string) => jsonResponse({}));
+    expect((await fetchEastmoneyQuotes(["AAPL"], fetcher)).size).toBe(0);
+    expect(fetcher).not.toHaveBeenCalled();
   });
 });
 

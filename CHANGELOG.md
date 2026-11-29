@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+### Fixed (fork, round 3)
+
+- **Title bar shows the packaged app icon.** The `▤` glyph is replaced by
+  `demo/public/app-icon.png` — the same artwork as the installer and window
+  icon — and the page uses it as its favicon too.
+- **Changing a drawing's colour / turning a channel's fill off now sticks.**
+  The dialog is bound to the drawings it opened on instead of re-reading the
+  selection later (a WebView focus change could empty it), colours are picked
+  from an in-app swatch palette plus a hex field instead of the OS colour
+  dialog, the 填充颜色 / 透明度 rows grey out while 填充通道 is off, and 应用
+  saves the workspace explicitly.
+- **Oscillator legends no longer overlap.** Each legend item is `flex: 0 0
+  auto`, so a narrow pane wraps whole items to the next line instead of
+  squeezing `DEA -55.06 MACD 112.94` on top of each other.
+- **Support / resistance prices moved to the left edge.** The price lines no
+  longer carry axis labels (they covered the price scale); their labels are
+  now stacked tags inside the pane, on the left.
+- **全屏 button removed** from the top bar (right of 收盘价线).
+- **周期同步 really turns off.** Turning it off writes the on-screen lines to
+  the current period only and deletes the shared bucket, and the pane no
+  longer falls back to a symbol-only bucket when loading. Turning it on keeps
+  the per-period buckets intact so turning it off again is not destructive.
+  Legacy symbol-only snapshots are still migrated to every preset period.
+- **Watchlist panel.** 指数组合 is now **收藏** and only holds starred symbols
+  (no ＋ button there); rows show today's change amount and percent in red /
+  green, put the star left of the delete button, and a **right-click menu**
+  replaces the browser's own menu with 移入「分组」/ 标星 / 删除. The panel is
+  a little wider (248px).
+- **连续画线 sits between 删除 and 周期同步** in the drawing rail.
+
 ### Changed (fork)
 
 - **Desktop shell moved from Electron to Tauri 2.** The repository is now

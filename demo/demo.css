@@ -21,7 +21,7 @@ button, input, select { font: inherit; color: inherit; }
 #titlebar { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 0 0 12px; background: #0b0b0b; border-bottom: 1px solid #1c1c1c; flex: none; -webkit-app-region: drag; user-select: none; }
 #titlebar[hidden] { display: none !important; }
 .tb-brand { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); letter-spacing: .2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tb-mark { color: var(--accent); font-size: 13px; }
+.tb-mark { width: 16px; height: 16px; border-radius: 3px; display: block; object-fit: contain; }
 .tb-actions { margin-left: auto; display: flex; height: 100%; -webkit-app-region: no-drag; }
 .tb-btn { width: 44px; height: 100%; border: 0; background: none; color: #b9b9b9; font-size: 12px; line-height: 1; cursor: pointer; }
 .tb-btn:hover { background: #262626; color: #fff; }
@@ -48,9 +48,9 @@ body.desktop #top { min-height: 40px; padding-top: 4px; padding-bottom: 4px; }
 .btn select:focus, .chn-ctl input:focus, input:focus { outline: none; border-color: var(--accent); }
 
 #main { flex: 1; display: flex; min-height: 0; position: relative; }
-#sidebar { width: 208px; flex: none; display: flex; flex-direction: column; border-right: 4px solid #1a1a1a; background: var(--bg); }
+#sidebar { width: 248px; flex: none; display: flex; flex-direction: column; border-right: 4px solid #1a1a1a; background: var(--bg); }
 #main.side-collapsed #sidebar { width: 0; border-right: 0; overflow: hidden; }
-#main.side-peek #sidebar { position: absolute; z-index: 25; top: 0; bottom: 0; left: 0; width: 208px; border-right: 4px solid #1a1a1a; box-shadow: 4px 0 18px rgba(0,0,0,.6); }
+#main.side-peek #sidebar { position: absolute; z-index: 25; top: 0; bottom: 0; left: 0; width: 248px; border-right: 4px solid #1a1a1a; box-shadow: 4px 0 18px rgba(0,0,0,.6); }
 #sidebar-edge { display: none; width: 6px; flex: none; cursor: pointer; background: #141414; border-right: 1px solid var(--line); }
 #main.side-collapsed #sidebar-edge { display: block; }
 #main.side-peek #sidebar-edge { display: none; }
@@ -70,12 +70,19 @@ body.desktop #top { min-height: 40px; padding-top: 4px; padding-bottom: 4px; }
 .watch-head .gname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .watch-head .gbtn { width: 20px; height: 20px; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
 .watch-head .gbtn:hover { background: var(--hover); color: var(--text); }
-.watch-symbol { display: flex; align-items: center; height: 26px; padding: 0 8px 0 26px; gap: 6px; cursor: pointer; }
+.watch-symbol { display: flex; align-items: center; height: 32px; padding: 0 6px 0 16px; gap: 6px; cursor: pointer; }
 .watch-symbol:hover { background: var(--hover); }
 .watch-symbol.active { color: var(--accent); background: rgba(41,98,255,.12); }
-.watch-symbol .code { flex: 1; font-weight: 600; }
-.watch-symbol .del { border: 0; background: none; color: var(--muted); cursor: pointer; visibility: hidden; }
+.watch-symbol .code { flex: none; width: 50px; font-weight: 600; font-variant-numeric: tabular-nums; }
+/* Today's change: amount on top, percent under it, so the row stays one line
+ * tall while both numbers remain readable in a 248px panel. */
+.watch-symbol .quote { flex: none; display: flex; flex-direction: column; align-items: flex-end; line-height: 1.1; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.watch-symbol .quote b { font-size: 11px; font-weight: 600; }
+.watch-symbol .quote.up b, .watch-symbol .quote.up { color: var(--up); }
+.watch-symbol .quote.down b, .watch-symbol .quote.down { color: var(--down); }
+.watch-symbol .del { width: 18px; height: 18px; flex: none; border: 0; border-radius: 3px; background: none; color: var(--muted); font-size: 13px; line-height: 1; cursor: pointer; padding: 0; visibility: hidden; }
 .watch-symbol:hover .del { visibility: visible; }
+.watch-symbol .del:hover { background: #3a2020; color: #ff6b6b; }
 .watch-empty { padding: 8px; color: var(--muted); font-size: 12px; }
 .side-search { position: relative; padding: 6px 8px; border-bottom: 1px solid var(--line); flex: none; }
 .side-search input { width: 100%; height: 28px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--text); font-size: 12px; }
@@ -97,6 +104,9 @@ body.desktop #top { min-height: 40px; padding-top: 4px; padding-bottom: 4px; }
 .fav-star { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 2px; font-size: 13px; }
 .fav-star.on { color: #f5a623; }
 .watch-symbol .fav-star, .search-row .fav-star { visibility: visible; }
+.watch-symbol .fav-star { width: 18px; height: 18px; flex: none; padding: 0; font-size: 13px; line-height: 1; border-radius: 3px; }
+.watch-symbol .fav-star:hover { background: var(--hover); }
+.watch-symbol .fav-star.on { color: #f5c542; }
 .watch-symbol .sname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; font-weight: 400; }
 .search-row .search-btn { border: 0; background: none; color: var(--muted); cursor: pointer; width: 20px; height: 20px; border-radius: 4px; }
 .search-row .search-btn:hover { background: var(--hover); color: var(--text); }
@@ -136,12 +146,12 @@ body.desktop #top { min-height: 40px; padding-top: 4px; padding-bottom: 4px; }
 .legend-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 /* Indicator legend blocks: pane 0 renders inside .chart-legend, every
  * oscillator renders one of these in the top-left corner of its own pane. */
-.legend-block { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
-.pane-legend { position: absolute; z-index: 4; top: 3px; left: 9px; right: 76px; pointer-events: none; font-size: 11px; line-height: 1.45; }
+.legend-block { display: flex; align-items: center; gap: 2px 9px; flex-wrap: wrap; }
+.pane-legend { position: absolute; z-index: 4; top: 3px; left: 9px; right: 76px; pointer-events: none; font-size: 11px; line-height: 1.45; flex-wrap: wrap; }
 .pane-legend .legend-title { color: #9aa0a6; }
 .pane-legend .legend-item b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
 .legend-title { color: #9aa0a6; font-weight: 600; letter-spacing: .2px; }
-.legend-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.legend-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; flex: 0 0 auto; }
 .legend-item i { width: 6px; height: 6px; border-radius: 1px; flex: none; }
 .legend-name { color: var(--muted); }
 .legend-item b { color: var(--text); font-weight: 500; }
@@ -165,6 +175,17 @@ body.desktop #top { min-height: 40px; padding-top: 4px; padding-bottom: 4px; }
 .fly-item .hint { margin-left: auto; font-size: 11px; color: var(--muted); }
 #context-menu { position: fixed; z-index: 40; min-width: 140px; padding: 4px 0; background: var(--menu); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .6); }
 #context-menu .fly-item { height: 30px; }
+#watch-menu { position: fixed; z-index: 60; min-width: 186px; padding: 4px 0; background: var(--menu); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 10px 30px rgba(0, 0, 0, .7); }
+#watch-menu .fly-item { height: 30px; gap: 10px; }
+#watch-menu .menu-title { padding: 6px 14px 4px; color: var(--muted); font-size: 11px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+#watch-menu .menu-title b { color: var(--text); }
+#watch-menu .menu-sep { height: 1px; margin: 4px 0; background: var(--line); }
+/* Support / resistance tags live on the left edge of the pane, clear of the
+ * price scale on the right. */
+.sr-layer { position: absolute; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; }
+.sr-tag { position: absolute; left: 4px; display: flex; align-items: center; height: 16px; padding: 0 5px; border-radius: 3px; background: rgba(12, 12, 12, .82); font-size: 10px; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sr-tag.res { color: #ff8a8a; border: 1px solid rgba(242, 54, 69, .6); }
+.sr-tag.sup { color: #63d6b2; border: 1px solid rgba(8, 153, 129, .6); }
 #tooltip { position: fixed; z-index: 50; max-width: 330px; padding: 8px 10px; background: #000; color: #fff; border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.6); font-size: 12px; line-height: 1.5; pointer-events: none; }
 #tooltip b { color: #fff; }
 
@@ -230,6 +251,18 @@ kbd { font: 11px var(--font); padding: 0 4px; border: 1px solid var(--line); bor
 .style-row input[type=range] { flex: 1; max-width: 240px; padding: 0; accent-color: var(--accent); }
 .style-row select { min-width: 110px; }
 .style-row .val { width: 34px; text-align: right; color: var(--text); }
+/* Colour editing happens on our own palette: WebView2's native
+ * <input type=color> dialog does not reliably send input/change, which made
+ * "改颜色" look like it did nothing. The hex field is the escape hatch. */
+.style-row .swatches { flex: 1; display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-start; }
+.style-row.color-row { justify-content: flex-start; }
+.style-row.color-row .swatches { margin-right: auto; }
+.swatch { width: 20px; height: 20px; padding: 0; border: 1px solid #3a3a3a; border-radius: 4px; cursor: pointer; }
+.swatch:hover { border-color: #777; }
+.swatch.on { outline: 2px solid var(--accent); outline-offset: 1px; }
+.style-row input.hex { width: 84px; flex: none; text-transform: uppercase; font-variant-numeric: tabular-nums; }
+.style-row.disabled { opacity: .35; }
+.style-row.disabled * { pointer-events: none; }
 #keyboard-off.active { color: var(--accent); background: var(--hover); }
 .settings-section .dialog-actions { margin-top: 8px; }
 :fullscreen body { width: 100vw; height: 100vh; }

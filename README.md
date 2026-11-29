@@ -34,14 +34,16 @@ volume-based tools, shapes, text and notes). List: [docs/TOOLS.md](docs/TOOLS.md
 > support/resistance levels, 14 independently configurable indicators (MA/BOLL/
 > EXPMA/SAR on the main chart; VOL/MACD/KDJ/RSI/BIAS/CCI/DMI/OBV/WR/PSY in
 > separate bottom bands) with up to 8 individually periodised MA lines, forward
-> and backward price adjustment with hover explanations, a single "index
-> watchlist" of starred symbols (click to load its chart), tool hover/click explanations, complete
-> zh/en UI (system language by default), a fullscreen layout, full workspace
+> and backward price adjustment with hover explanations, a single 收藏 list of
+> starred symbols with today's change and change % (click to load its chart,
+> right-click to move it to another group or delete it), tool hover/click
+> explanations, complete zh/en UI (system language by default), full workspace
 > JSON import/export and WebDAV sync. Any selected drawing can be restyled from
 > the selection bar or its right-click menu (colour, line style, width); channel
 > tools additionally expose fill, background colour, transparency and channel
 > count. Drawings are kept per symbol; sub-chart indicators never overlap the
-> candles. Three resistance and three support levels are shown by default.
+> candles. Three resistance and three support levels are shown by default, with
+> their prices tagged along the left edge so they never cover the price scale.
 > Import/export, language and the keyboard-shortcut switch sit in the top bar;
 > data source, WebDAV, GitHub and contact live in Settings. The watchlist folds
 > away and reappears when the left edge is hovered; it has a pinned favourites

@@ -21,7 +21,7 @@ import {
 import { groupName, placementText, sectionName, systemLang, t, toolName, type Lang } from "./i18n";
 import { GapOverlay } from "./gaps";
 import { loadCandles, loadDataSource, normalizeDataSource, saveDataSource, type DataSourceConfig } from "./provider";
-import { resolveEastmoneySymbol, searchEastmoney } from "./eastmoney";
+import { fetchEastmoneyQuotes, resolveEastmoneySymbol, searchEastmoney, type Quote } from "./eastmoney";
 import {
   INDICATOR_META, MAX_MA_LINES,
   defaultIndicators, IndicatorLayer, normalizeIndicators, type IndicatorConfig,
@@ -286,6 +286,60 @@ function flyItem(labelText: string, hintText: string, tip: string, onClick: () =
 
 function hideContextMenu(): void { contextMenu.hidden = true; }
 
+function hideWatchMenu(): void {
+  const menu = document.getElementById("watch-menu");
+  if (menu) menu.hidden = true;
+}
+
+/** Sidebar row menu: move the symbol to another group, star it, or drop it. */
+function openWatchMenu(x: number, y: number, group: WatchGroup, symbol: string): void {
+  const menu = $("watch-menu");
+  menu.replaceChildren();
+  const title = el("div", "menu-title");
+  title.append(el("b", "", symbolName(symbol, lang)), document.createTextNode(`  ${displayCode(symbol)}`));
+  menu.append(title);
+
+  for (const target of watchlist.groups) {
+    if (target.id === group.id) continue;
+    if (target.id === INDEX_GROUP_ID && isFavorite(watchlist, symbol)) continue;
+    menu.append(flyItem(t(lang, "watchMenuMove", { name: groupTitle(target) }), "", "", () => {
+      hideWatchMenu();
+      if (addToGroup(watchlist, target.id, symbol)) {
+        flash(t(lang, "addedToGroupShort", { name: groupTitle(target) }));
+      } else {
+        flash(t(lang, "alreadyInGroup", { name: groupTitle(target) }));
+      }
+      renderWatchlist();
+      refreshAllHeaders();
+      scheduleSave();
+    }));
+  }
+
+  const fav = isFavorite(watchlist, symbol);
+  menu.append(flyItem(t(lang, fav ? "watchMenuUnstar" : "watchMenuStar"), "", "", () => {
+    hideWatchMenu();
+    toggleFavorite(watchlist, symbol);
+    renderWatchlist();
+    refreshAllHeaders();
+    scheduleSave();
+  }));
+
+  menu.append(el("div", "menu-sep"));
+  const del = flyItem(t(lang, "watchMenuRemove", { name: groupTitle(group) }), "", "", () => {
+    hideWatchMenu();
+    removeFromGroup(watchlist, group.id, symbol);
+    renderWatchlist();
+    refreshAllHeaders();
+    scheduleSave();
+  });
+  del.classList.add("danger");
+  menu.append(del);
+
+  menu.hidden = false;
+  menu.style.left = `${Math.min(x, window.innerWidth - menu.offsetWidth - 8)}px`;
+  menu.style.top = `${Math.min(y, window.innerHeight - menu.offsetHeight - 8)}px`;
+}
+
 function openContextMenu(x: number, y: number, pane: Pane): void {
   contextMenu.hidden = true;
   const ids = pane.dm.selection();
@@ -509,14 +563,6 @@ function buildRail(): void {
   };
   refreshMagnet();
 
-  keepBtn = railBtn(ICONS.keep, t(lang, "keepDrawing"), t(lang, "keepDrawing"));
-  keepBtn.classList.toggle("active", keep);
-  keepBtn.onclick = () => {
-    keep = !keep;
-    for (const p of panes) p.dm.setStayInDrawingMode(keep);
-    keepBtn.classList.toggle("active", keep);
-  };
-
   eyeBtn = railBtn(ICONS.eye, t(lang, "hideDrawings"), t(lang, "hideDrawings"), true);
   const eyeMore = eyeBtn.lastElementChild!;
   eyeBtn.onclick = (e) => {
@@ -543,6 +589,18 @@ function buildRail(): void {
       if (n) { activePane?.dm.clear(); scheduleSave(); }
     }));
   });
+
+  // 连续划线 sits between 删除 and 周期同步: draw line after line without
+  // re-picking the tool.
+  keepBtn = railBtn(ICONS.keep, t(lang, "keepDrawing"), t(lang, "keepDrawing"));
+  keepBtn.classList.toggle("active", keep);
+  keepBtn.onclick = () => {
+    closeFlyout();
+    keep = !keep;
+    for (const p of panes) p.dm.setStayInDrawingMode(keep);
+    keepBtn.classList.toggle("active", keep);
+    flash(t(lang, keep ? "keepOn" : "keepOff"));
+  };
 
   // Period sync sits right under the delete button: off by default, so every
   // period keeps its own lines; on, one set of lines is shared by the symbol.
@@ -656,7 +714,7 @@ function selectSymbol(symbol: string): void {
 
 function makeStarButton(symbol: string, cls: string): HTMLButtonElement {
   const fav = isFavorite(watchlist, symbol);
-  const star = el("button", `${cls} fav-star${fav ? " on" : ""}`, fav ? "★" : "☆");
+  const star = el("button", `${["fav-star", cls].filter(Boolean).join(" ")}${fav ? " on" : ""}`, fav ? "★" : "☆");
   star.title = t(lang, fav ? "titleUnfavorite" : "titleFavorite");
   star.onclick = (e) => {
     e.stopPropagation();
@@ -664,6 +722,7 @@ function makeStarButton(symbol: string, cls: string): HTMLButtonElement {
     renderWatchlist();
     renderSearchResults();
     refreshAllHeaders();
+    refreshQuotes();
     scheduleSave();
   };
   return star;
@@ -698,11 +757,49 @@ function ensureName(code: string): void {
   })();
 }
 
+/** Today's quotes for the watchlist rows (price change + percent). */
+let quotes = new Map<string, Quote>();
+let quotesSeq = 0;
+
+/** One batched request for every symbol in the panel; failures keep the old
+ *  numbers instead of blanking the rows. */
+function refreshQuotes(): void {
+  if (dataSource.provider !== "eastmoney") return;
+  const codes = [...new Set(watchlist.groups.flatMap((g) => g.symbols))];
+  if (!codes.length) return;
+  const seq = ++quotesSeq;
+  void fetchEastmoneyQuotes(codes).then((found) => {
+    if (seq !== quotesSeq) return;
+    quotes = found;
+    renderWatchlist();
+  }).catch(() => {
+    // Offline or throttled: names and codes still identify the row.
+  });
+}
+
+function quoteText(q: Quote): string {
+  const sign = q.change > 0 ? "+" : "";
+  return t(lang, "quoteChange", { change: `${sign}${q.change.toFixed(2)}`, percent: `${sign}${q.percent.toFixed(2)}%` });
+}
+
 function makeWatchRow(group: WatchGroup, symbol: string): HTMLElement {
   const row = el("div", `watch-symbol${activePane?.state.symbol === symbol ? " active" : ""}`);
   row.title = t(lang, "openChart", { symbol });
   row.append(el("span", "code", displayCode(symbol)), el("span", "sname", symbolName(symbol, lang)));
   ensureName(symbol);
+  const quote = quotes.get(symbol);
+  const quoteBox = el("span", `quote${!quote ? "" : quote.change > 0 ? " up" : quote.change < 0 ? " down" : ""}`);
+  if (quote) {
+    const sign = quote.change > 0 ? "+" : "";
+    quoteBox.append(el("b", "", `${sign}${quote.percent.toFixed(2)}%`), el("span", "amt", `${sign}${quote.change.toFixed(2)}`));
+    quoteBox.title = quoteText(quote);
+  }
+  row.append(quoteBox);
+
+  const star = makeStarButton(symbol, "");
+  star.dataset.symbol = symbol;
+  row.append(star);
+
   const del = el("button", "del", "×");
   del.title = t(lang, "removeFromGroup");
   del.onclick = (e) => {
@@ -714,31 +811,42 @@ function makeWatchRow(group: WatchGroup, symbol: string): HTMLElement {
   };
   row.append(del);
   row.onclick = () => selectSymbol(symbol);
+  // Right-click is ours: the browser's own menu (返回 / 刷新 / 打印) has no
+  // meaning here, and moving a symbol between groups is the actual action.
+  row.oncontextmenu = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openWatchMenu(e.clientX, e.clientY, group, symbol);
+  };
   return row;
 }
 
 /** One collapsible-looking group block: name plus add / rename / delete. */
 function makeGroupBlock(group: WatchGroup): HTMLElement {
+  const isFav = group.id === INDEX_GROUP_ID;
   const box = el("div", "watch-group");
-  const head = el("div", `watch-head${group.id === INDEX_GROUP_ID ? " fav-head" : ""}`);
-  head.append(el("span", "gname", group.id === INDEX_GROUP_ID ? `★ ${groupTitle(group)}` : groupTitle(group)));
+  const head = el("div", `watch-head${isFav ? " fav-head" : ""}`);
+  head.append(el("span", "gname", isFav ? `★ ${groupTitle(group)}` : groupTitle(group)));
 
-  const add = el("button", "gbtn", "＋");
-  add.title = t(lang, "addCurrentSymbol");
-  add.onclick = (e) => {
-    e.stopPropagation();
-    const symbol = activePane?.state.symbol;
-    if (!symbol) return;
-    if (addToGroup(watchlist, group.id, symbol)) {
-      flash(t(lang, "addedToGroupShort", { name: groupTitle(group) }));
-      renderWatchlist();
-      refreshAllHeaders();
-      scheduleSave();
-    } else {
-      flash(t(lang, "alreadyInGroup", { name: groupTitle(group) }));
-    }
-  };
-  head.append(add);
+  // The favorites group is filled by starring, so it gets no ＋ button.
+  if (!isFav) {
+    const add = el("button", "gbtn", "＋");
+    add.title = t(lang, "addCurrentSymbol");
+    add.onclick = (e) => {
+      e.stopPropagation();
+      const symbol = activePane?.state.symbol;
+      if (!symbol) return;
+      if (addToGroup(watchlist, group.id, symbol)) {
+        flash(t(lang, "addedToGroupShort", { name: groupTitle(group) }));
+        renderWatchlist();
+        refreshAllHeaders();
+        scheduleSave();
+      } else {
+        flash(t(lang, "alreadyInGroup", { name: groupTitle(group) }));
+      }
+    };
+    head.append(add);
+  }
 
   if (group.id !== INDEX_GROUP_ID) {
     const rename = el("button", "gbtn", "✎");
@@ -887,7 +995,12 @@ function wireSymbolSearch(): void {
       $("search-results").hidden = true;
       closeGroupPicker();
     }
+    if (!target.closest("#watch-menu")) hideWatchMenu();
   });
+  // The browser menu is meaningless in the panel; rows open our own menu.
+  $("watchlist").addEventListener("contextmenu", (e) => e.preventDefault());
+  $("watchlist").addEventListener("scroll", () => hideWatchMenu());
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideWatchMenu(); });
 }
 
 /**
@@ -907,8 +1020,9 @@ function parkDrawings(pane: Pane): void {
 
 function loadDrawings(pane: Pane): void {
   const key = drawingKey(pane.state.symbol, pane.state.period);
-  // Legacy snapshots keyed drawings by the symbol alone.
-  const list = pane.drawingsBySymbol.get(key) ?? pane.drawingsBySymbol.get(pane.state.symbol) ?? [];
+  // No symbol-only fallback: that shared bucket belongs to 周期同步 and made a
+  // "sync off" symbol look synced again. Legacy keys are migrated on restore.
+  const list = pane.drawingsBySymbol.get(key) ?? [];
   pane.dm.cancelPending();
   if (pane.dm.selection().length) pane.dm.select([]);
   pane.dm.importJSON(list);
@@ -929,10 +1043,11 @@ function setPanePeriod(pane: Pane, period: PeriodSpec): void {
 /** Toggle the rail's 周期同步 button.
  *
  *  On: the per-period buckets are merged into one shared bucket, so lines drawn
- *  on any timeframe show up everywhere.
- *  Off: the shared list is copied into every period bucket, so switching
- *  timeframe never makes the drawings look lost. Each period can then diverge
- *  again independently. */
+ *  on any timeframe show up everywhere. The per-period buckets are kept, so
+ *  turning sync off can hand each timeframe its own earlier lines back.
+ *  Off: the shared bucket dies. What is on screen now is written to the
+ *  *current* period only, and every other period shows its own bucket again —
+ *  "off" really means off, no drawing leaks across timeframes. */
 function setPeriodSync(on: boolean): void {
   if (on === prefs.periodSync) return;
   const open = panes.map((pane) => ({ pane, list: JSON.parse(pane.dm.exportJSON()) as unknown[] }));
@@ -944,7 +1059,7 @@ function setPeriodSync(on: boolean): void {
     if (on) {
       const merged = [...list];
       for (const [key, bucket] of pane.drawingsBySymbol) {
-        if (key === symbol || key.startsWith(prefix)) merged.push(...bucket);
+        if (key.startsWith(prefix)) merged.push(...bucket);
       }
       // Drop geometrically identical copies coming from several period buckets.
       const seen = new Set<string>();
@@ -955,19 +1070,12 @@ function setPeriodSync(on: boolean): void {
         seen.add(sig);
         dedup.push(d);
       }
-      for (const key of [...pane.drawingsBySymbol.keys()]) {
-        if (key.startsWith(prefix)) pane.drawingsBySymbol.delete(key);
-      }
       pane.drawingsBySymbol.set(symbol, dedup);
     } else {
-      const periods = new Set<string>(PRESET_PERIODS.map((p) => p.id));
-      periods.add(pane.state.period.id);
-      for (const key of pane.drawingsBySymbol.keys()) {
-        if (key.startsWith(prefix)) periods.add(key.slice(prefix.length));
-      }
-      for (const id of periods) {
-        pane.drawingsBySymbol.set(`${symbol}|${id}`, JSON.parse(JSON.stringify(list)) as unknown[]);
-      }
+      // Keep the lines that are visible right now on this timeframe, then
+      // forget the shared bucket so nothing else inherits them.
+      pane.drawingsBySymbol.set(`${symbol}|${pane.state.period.id}`, list);
+      pane.drawingsBySymbol.delete(symbol);
     }
     // The bucket keys just changed: reload so what is on screen matches the
     // bucket the pane now reads from.
@@ -1009,6 +1117,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   const chartWrap = el("div", "pane-chart");
   const chartEl = el("div", "chart");
   const gapLayer = el("div", "gap-layer");
+  const srLayerEl = el("div", "sr-layer");
   const legendEl = el("div", "chart-legend");
   // No `hidden`: the legend hides itself while empty (`:empty { display: none }`)
   // and the indicator layer fills it as soon as an overlay is switched on.
@@ -1017,7 +1126,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   const editor = el("textarea", "editor");
   editor.hidden = true;
   editor.spellcheck = false;
-  chartWrap.append(chartEl, gapLayer, legendEl, selbar, editor);
+  chartWrap.append(chartEl, gapLayer, srLayerEl, legendEl, selbar, editor);
   root.append(header, chartWrap);
   $("workspace").append(root);
 
@@ -1035,8 +1144,17 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   const drawingsBySymbol = new Map<string, unknown[]>();
   if (initial?.drawings?.length) drawingsBySymbol.set(drawingKey(state.symbol, state.period), initial.drawings);
   if (initial?.drawingsBySymbol) {
-    for (const [symbol, drawings] of Object.entries(initial.drawingsBySymbol)) {
-      if (Array.isArray(drawings)) drawingsBySymbol.set(symbol, drawings);
+    for (const [key, drawings] of Object.entries(initial.drawingsBySymbol)) {
+      if (!Array.isArray(drawings)) continue;
+      if (key.includes("|") || prefs.periodSync) {
+        drawingsBySymbol.set(key, drawings);
+        continue;
+      }
+      // Legacy snapshot: drawings used to be keyed by the symbol alone, i.e.
+      // shared by every timeframe. Give them to each preset period so the old
+      // lines do not vanish, while future edits stay per-period.
+      for (const p of PRESET_PERIODS) drawingsBySymbol.set(`${key}|${p.id}`, drawings);
+      drawingsBySymbol.set(`${key}|${state.period.id}`, drawings);
     }
   }
   symbolSelect.value = state.symbol;
@@ -1067,7 +1185,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   dm.setFormatLabel(makeLabelFormatter(lang));
   const gapOverlay = new GapOverlay(gapLayer, chart, series);
   const indicatorLayer = new IndicatorLayer(chart, legendEl);
-  const srLayer = new SupportResistanceLayer(series);
+  const srLayer = new SupportResistanceLayer(srLayerEl, chart, series);
   // Hovering any pane prints that bar's values on every legend: the candles
   // carry the overlays, each oscillator legend sits in its own pane.
   chart.subscribeCrosshairMove((param) => {
@@ -1322,10 +1440,6 @@ function restoreSnapshot(snapshot: WorkspaceSnapshot, quiet = false): void {
   }
 }
 
-function refreshFullscreenBtn(): void {
-  $("fullscreen").textContent = document.fullscreenElement ? t(lang, "exitFullscreen") : t(lang, "fullscreen");
-}
-
 const SHORTCUTS: Array<[string, string]> = [
   ["Esc", "shortcutEscape"],
   ["Del", "shortcutDelete"],
@@ -1389,7 +1503,7 @@ function applyLanguage(): void {
   $("reset-workspace").textContent = t(lang, "resetWorkspace");
   $("workspace").dataset.empty = t(lang, "noPaneHint");
   $("side-toggle").textContent = sidebarCollapsed ? "›" : "«";
-  for (const id of ["new-pane", "export", "import", "settings-btn", "indicator-btn", "fullscreen"]) {
+  for (const id of ["new-pane", "export", "import", "settings-btn", "indicator-btn"]) {
     const node = $(id);
     node.dataset.tip = node.title || node.textContent || "";
   }
@@ -1406,13 +1520,16 @@ function applyLanguage(): void {
   refreshHint();
   refreshCount();
   refreshAdjustHint();
-  refreshFullscreenBtn();
   refreshShortcutPanel();
   applyPriceLine();
   renderWatchlist();
 }
 
 let stylePane: Pane | null = null;
+/** The drawings the dialog was opened on. Kept here (instead of re-reading the
+ *  selection later) so a focus change in the WebView can never turn 应用 into
+ *  a no-op. */
+let styleIds: string[] = [];
 /** Style of every drawing the dialog opened on, so 取消 can put it back. */
 let styleUndo: Array<{ id: string; style: DrawingStyle }> = [];
 
@@ -1420,12 +1537,19 @@ function hexColor(value: string): string {
   return /^#[0-9a-f]{6}$/i.test(value) ? value : "#2962ff";
 }
 
+/** Colour palette for the style dialog: no native picker, no WebView quirks. */
+const STYLE_PALETTE = [
+  "#2962ff", "#00bcd4", "#089981", "#4caf50", "#f5a623",
+  "#ff9800", "#f23645", "#e91e63", "#b07cff", "#9c9c9c", "#ffffff", "#000000",
+];
+
 function openStyleDialog(pane: Pane): void {
   const ids = pane.dm.selection();
   if (!ids.length) { flash(t(lang, "selectFirst")); return; }
   stylePane = pane;
   const drawings = ids.map((id) => pane.dm.get(id)).filter((d): d is Drawing => !!d);
   if (!drawings.length) return;
+  styleIds = drawings.map((d) => d.id);
   styleUndo = drawings.map((d) => ({ id: d.id, style: JSON.parse(JSON.stringify(d.style)) as DrawingStyle }));
   const first = effectiveStyle(drawings[0]);
   const hasChannel = drawings.some((d) => isChannelKind(d.kind));
@@ -1435,8 +1559,8 @@ function openStyleDialog(pane: Pane): void {
   root.dataset.channel = hasChannel ? "1" : "";
   root.dataset.multi = hasMulti ? "1" : "";
 
-  const row = (labelKey: string): HTMLElement => {
-    const r = el("label", "style-row");
+  const row = (labelKey: string, cls = ""): HTMLElement => {
+    const r = el("label", `style-row${cls ? ` ${cls}` : ""}`);
     r.append(el("span", "", t(lang, labelKey)));
     root.append(r);
     return r;
@@ -1448,9 +1572,52 @@ function openStyleDialog(pane: Pane): void {
     return i;
   };
 
-  const color = input("color", "style-color");
-  color.value = hexColor(first.color);
-  row("styleColor").append(color);
+  /** Swatches + a hex field. Clicking a swatch is a plain click handler, so an
+   *  unsupported native colour dialog can never swallow the edit again. */
+  const colorControl = (id: string, value: string): HTMLInputElement => {
+    const hex = input("text", id);
+    hex.className = "hex";
+    hex.spellcheck = false;
+    hex.maxLength = 7;
+    hex.value = hexColor(value).toUpperCase();
+    const box = el("span", "swatches");
+    const mark = (): void => {
+      const now = hexColor(hex.value).toLowerCase();
+      for (const node of Array.from(box.children) as HTMLElement[]) {
+        node.classList.toggle("on", (node.dataset.color ?? "") === now);
+      }
+    };
+    for (const c of STYLE_PALETTE) {
+      const b = el("button", "swatch") as HTMLButtonElement;
+      b.type = "button";
+      b.dataset.color = c;
+      b.style.background = c;
+      b.title = c;
+      b.onclick = () => {
+        hex.value = c.toUpperCase();
+        mark();
+        previewStyle();
+      };
+      box.append(b);
+    }
+    hex.oninput = () => { mark(); };
+    hex.onblur = () => {
+      hex.value = hexColor(hex.value).toUpperCase();
+      mark();
+    };
+    mark();
+    return Object.assign(hex, { __swatches: box }) as HTMLInputElement & { __swatches: HTMLElement };
+  };
+
+  const colorRow = (labelKey: string, id: string, value: string): { hex: HTMLInputElement; row: HTMLElement } => {
+    const r = row(labelKey, "color-row");
+    const hex = colorControl(id, value);
+    const box = (hex as unknown as { __swatches: HTMLElement }).__swatches;
+    r.append(box, hex);
+    return { hex, row: r };
+  };
+
+  const main = colorRow("styleColor", "style-color", first.color);
 
   const line = el("select") as HTMLSelectElement;
   line.id = "style-line";
@@ -1472,9 +1639,7 @@ function openStyleDialog(pane: Pane): void {
     const fill = input("checkbox", "style-fill");
     fill.checked = first.fillBackground;
     row("styleFill").append(fill);
-    const bg = input("color", "style-bg");
-    bg.value = hexColor(first.backgroundColor);
-    row("styleBgColor").append(bg);
+    const bg = colorRow("styleBgColor", "style-bg", first.backgroundColor);
     const trans = input("range", "style-trans");
     trans.min = "0"; trans.max = "100"; trans.step = "5";
     trans.value = String(first.transparency);
@@ -1482,6 +1647,14 @@ function openStyleDialog(pane: Pane): void {
     trans.oninput = () => { value.textContent = `${trans.value}%`; };
     const transRow = row("styleTransparency");
     transRow.append(trans, value);
+    // Fill off means these two rows do nothing: grey them out instead of
+    // leaving the user wondering why the band is still there.
+    const syncFillRows = (): void => {
+      bg.row.classList.toggle("disabled", !fill.checked);
+      transRow.classList.toggle("disabled", !fill.checked);
+    };
+    fill.onchange = () => { syncFillRows(); previewStyle(); };
+    syncFillRows();
     if (hasMulti) {
       const channels = input("number", "style-channels");
       channels.min = "1"; channels.max = "50"; channels.step = "1";
@@ -1493,20 +1666,21 @@ function openStyleDialog(pane: Pane): void {
   // 改颜色 no longer needs an extra click to become visible.
   root.oninput = previewStyle;
   root.onchange = previewStyle;
+  main.hex.focus();
   $<HTMLDialogElement>("style-dialog").showModal();
 }
 
 /** The style dialog's current controls as a patch. */
 function stylePatchFromForm(): StylePatch {
   const patch: StylePatch = {
-    color: $<HTMLInputElement>("style-color").value,
+    color: hexColor($<HTMLInputElement>("style-color").value),
     lineStyle: $<HTMLSelectElement>("style-line").value as StylePatch["lineStyle"],
     width: Math.max(1, Math.min(12, Math.floor(Number($<HTMLInputElement>("style-width").value) || 1))),
   };
   const root = $("style-fields");
   if (root.dataset.channel) {
     patch.fillBackground = $<HTMLInputElement>("style-fill").checked;
-    patch.backgroundColor = $<HTMLInputElement>("style-bg").value;
+    patch.backgroundColor = hexColor($<HTMLInputElement>("style-bg").value);
     patch.transparency = Math.max(0, Math.min(100, Number($<HTMLInputElement>("style-trans").value) || 0));
     if (root.dataset.multi) {
       patch.channelCount = Math.max(1, Math.min(50, Math.floor(Number($<HTMLInputElement>("style-channels").value) || 2)));
@@ -1517,7 +1691,7 @@ function stylePatchFromForm(): StylePatch {
 
 function previewStyle(): void {
   if (!stylePane) return;
-  applyStyleToDrawings(stylePane.dm, stylePane.dm.selection(), stylePatchFromForm());
+  applyStyleToDrawings(stylePane.dm, styleIds, stylePatchFromForm());
 }
 
 /** Put every drawing back the way the dialog found it. */
@@ -1545,7 +1719,10 @@ function wireStyle(): void {
   };
   $("style-apply").onclick = () => {
     if (!stylePane) return;
-    const changed = applyStyleToDrawings(stylePane.dm, stylePane.dm.selection(), stylePatchFromForm());
+    const changed = applyStyleToDrawings(stylePane.dm, styleIds, stylePatchFromForm());
+    // Mark the workspace dirty explicitly: the change event covers the live
+    // preview, but an apply with no edits still has to survive a restart.
+    scheduleSave();
     dialog.close();
     flash(t(lang, changed ? "styleApplied" : "styleLocked"));
   };
@@ -1793,15 +1970,6 @@ function wireShell(): void {
     scheduleSave();
   };
 
-  $("fullscreen").onclick = async () => {
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await document.documentElement.requestFullscreen();
-    } catch {
-      flash(t(lang, "fullscreenFail"));
-    }
-  };
-  document.addEventListener("fullscreenchange", refreshFullscreenBtn);
 
   $<HTMLSelectElement>("language").onchange = (e) => setLanguage((e.target as HTMLSelectElement).value === "en" ? "en" : "zh");
   $<HTMLSelectElement>("settings-language").onchange = (e) => setLanguage((e.target as HTMLSelectElement).value === "en" ? "en" : "zh");
@@ -1993,6 +2161,12 @@ async function main(): Promise<void> {
     applyLanguage();
   }
   $("main").classList.toggle("side-collapsed", sidebarCollapsed);
+  // Watchlist quotes: once at start, then a slow refresh while the window is
+  // visible (the free endpoint is fine with one batched call per minute).
+  refreshQuotes();
+  window.setInterval(() => {
+    if (!document.hidden) refreshQuotes();
+  }, 60_000);
   // Deep link (#settings / #settings-shortcuts) used by docs and screenshots.
   const hash = location.hash.replace(/^#/, "");
   if (hash.startsWith("settings")) openSettings?.(hash.split("-")[1] ?? "general");

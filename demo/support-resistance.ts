@@ -1,7 +1,8 @@
 /** Pocket-metal style support/resistance levels derived from swing highs/lows. */
-import { LineStyle, type ISeriesApi, type IPriceLine } from "lightweight-charts";
+import { LineStyle, type IChartApi, type ISeriesApi, type IPriceLine } from "lightweight-charts";
 import type { Candle } from "./data";
 import { t, type Lang } from "./i18n";
+import { formatValue } from "./legend";
 
 export type SRLevel = { price: number; resistance: boolean; label: string };
 
@@ -58,33 +59,86 @@ export function computeSupportResistance(candles: Candle[], max: number, lang: L
   return [...label(above, true), ...label(below, false)];
 }
 
+/**
+ * The levels themselves are price lines (dashed, full width); their numbers are
+ * printed as tags on the LEFT edge of the pane, because the right edge belongs
+ * to the price scale and the axis labels used to cover it.
+ */
 export class SupportResistanceLayer {
   private lines: IPriceLine[] = [];
+  private levels: SRLevel[] = [];
+  private readonly redraw: () => void;
 
-  constructor(private readonly series: ISeriesApi<"Candlestick">) {}
+  constructor(
+    private readonly layer: HTMLElement,
+    private readonly chart: IChartApi,
+    private readonly series: ISeriesApi<"Candlestick">,
+  ) {
+    this.redraw = () => this.draw();
+    chart.timeScale().subscribeVisibleLogicalRangeChange(this.redraw);
+    new ResizeObserver(() => this.draw()).observe(layer);
+  }
 
   update(candles: Candle[], count: number, visible: boolean, lang: Lang): void {
     this.clear();
-    if (!visible) return;
-    for (const level of computeSupportResistance(candles, count, lang)) {
+    if (!visible || !candles.length) return;
+    this.levels = computeSupportResistance(candles, count, lang);
+    for (const level of this.levels) {
       const line = this.series.createPriceLine({
         price: level.price,
         color: level.resistance ? "#f23645" : "#089981",
         lineWidth: 1,
         lineStyle: LineStyle.Dashed,
-        axisLabelVisible: true,
-        title: level.label,
+        // No axis label: the tag on the left carries the number instead.
+        axisLabelVisible: false,
+        title: "",
       });
       this.lines.push(line);
     }
+    this.draw();
+    // The chart may not have laid out the new bars yet.
+    requestAnimationFrame(this.redraw);
+  }
+
+  /** Place one tag per level, nudged down so two nearby levels never collide. */
+  private draw(): void {
+    if (!this.levels.length) {
+      this.layer.replaceChildren();
+      return;
+    }
+    const height = this.layer.clientHeight;
+    if (!height) return;
+    const used: Array<[number, number]> = [];
+    const fragment = document.createDocumentFragment();
+    for (const level of this.levels) {
+      const y = this.series.priceToCoordinate(level.price);
+      if (y == null || y < 2 || y > height - 2) continue;
+      let top = Math.round(y) - 8;
+      for (let guard = 0; guard < 20; guard++) {
+        const clash = used.find(([a, b]) => top + 17 > a && top < b);
+        if (!clash) break;
+        top = clash[1] + 1;
+      }
+      if (top < 2 || top > height - 17) continue;
+      used.push([top, top + 17]);
+      const tag = document.createElement("div");
+      tag.className = `sr-tag ${level.resistance ? "res" : "sup"}`;
+      tag.style.top = `${top}px`;
+      tag.textContent = `${level.label} ${formatValue(level.price)}`;
+      fragment.append(tag);
+    }
+    this.layer.replaceChildren(fragment);
   }
 
   clear(): void {
     for (const line of this.lines) this.series.removePriceLine(line);
     this.lines = [];
+    this.levels = [];
+    this.layer.replaceChildren();
   }
 
   destroy(): void {
     this.clear();
+    this.chart.timeScale().unsubscribeVisibleLogicalRangeChange(this.redraw);
   }
 }

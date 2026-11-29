@@ -166,6 +166,46 @@ export async function fetchEastmoneyCandles(
 
 export type Jsonp = (url: string) => Promise<unknown>;
 
+/** One watchlist quote: last price and today's change. */
+export type Quote = { price: number; change: number; percent: number };
+
+const QUOTE_API = "https://push2.eastmoney.com/api/qt/ulist.np/get";
+
+/** Batch quotes for the watchlist rows (price, change, change %). Best effort:
+ *  a failed request simply leaves the rows without numbers. */
+export async function fetchEastmoneyQuotes(
+  codes: readonly string[],
+  fetcher: FetchLike = fetch as FetchLike,
+): Promise<Map<string, Quote>> {
+  const out = new Map<string, Quote>();
+  const secids: Array<[string, string]> = [];
+  for (const code of codes) {
+    const secid = eastmoneySecid(code);
+    if (secid) secids.push([code, secid]);
+  }
+  if (!secids.length) return out;
+  const url = `${QUOTE_API}?secids=${secids.map(([, id]) => id).join(",")}`
+    + "&fields=f2,f3,f4,f12,f13&fltt=2&invt=2&ut=fa5fd1943c7b386f172d6893dbfba10b";
+  const res = await fetcher(url);
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  const payload: unknown = await res.json();
+  const diff = (payload as { data?: { diff?: unknown } }).data?.diff;
+  const rows = Array.isArray(diff) ? diff : Object.values(diff ?? {});
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const r = row as Record<string, unknown>;
+    const secid = `${r.f13}.${r.f12}`;
+    const hit = secids.find(([, id]) => id === secid);
+    if (!hit) continue;
+    const price = Number(r.f2);
+    const percent = Number(r.f3);
+    const change = Number(r.f4);
+    if (![price, percent, change].every(Number.isFinite)) continue;
+    out.set(hit[0], { price, change, percent });
+  }
+  return out;
+}
+
 /** The suggest endpoint does not send CORS headers; JSONP is the documented browser path. */
 export function jsonp(url: string, timeout = 8000): Promise<unknown> {
   return new Promise((resolve, reject) => {

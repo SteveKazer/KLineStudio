@@ -118,3 +118,28 @@ describe("legend number formatting", () => {
     expect(formatValue(-3.1)).toBe("-3.10");
   });
 });
+
+describe("workspace reset", () => {
+  it("drops every app key so the next load is a first run", async () => {
+    const store = new Map<string, string>([
+      ["lwcd.workspace", "{}"],
+      ["lwcd.prefs", "{}"],
+      ["lwcd.watchlist", "[]"],
+      ["lwcd.lang", "en"],
+      ["other.app", "keep"],
+    ]);
+    vi.stubGlobal("localStorage", {
+      get length() {
+        return store.size;
+      },
+      key: (i: number) => [...store.keys()][i] ?? null,
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
+    const { clearLocalWorkspace } = await import("../demo/storage");
+    clearLocalWorkspace();
+    expect([...store.keys()]).toEqual(["other.app"]);
+    vi.unstubAllGlobals();
+  });
+});

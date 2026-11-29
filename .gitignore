@@ -24,8 +24,7 @@ coverage/
 
 # Desktop packaging output
 desktop/app/
-desktop/release/
-desktop/release-debug/
+desktop/release*/
 desktop/asar-tmp/
 desktop/app-patched.asar
 

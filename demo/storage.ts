@@ -140,9 +140,15 @@ export function saveLocalWorkspace(snapshot: WorkspaceSnapshot): boolean {
   }
 }
 
+/** Wipe every key this app owns, so a reset really returns to first-run defaults. */
 export function clearLocalWorkspace(): void {
   try {
-    localStorage.removeItem(WORKSPACE_KEY);
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith("lwcd.")) keys.push(key);
+    }
+    for (const key of keys) localStorage.removeItem(key);
   } catch {
     // Nothing to clear.
   }

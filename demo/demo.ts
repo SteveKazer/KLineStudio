@@ -144,6 +144,8 @@ let recentSymbols: string[] = loadRecent();
 let dataSource: DataSourceConfig = loadDataSource();
 let saveTimer = 0;
 let restoring = false;
+/** Set while a reset is wiping storage: the unload save must not resurrect it. */
+let resetting = false;
 /** Set by wireShell: opens the settings dialog on a given tab (also used by #settings). */
 let openSettings: ((pane?: string) => void) | null = null;
 
@@ -213,16 +215,16 @@ function savePrefs(): void {
 
 /** Debounced autosave: a reload or a restart brings the whole workspace back. */
 function scheduleSave(): void {
-  if (restoring) return;
+  if (restoring || resetting) return;
   window.clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
-    if (restoring) return;
+    if (restoring || resetting) return;
     saveLocalWorkspace(buildSnapshot());
   }, 350);
 }
 
 function saveNow(): void {
-  if (restoring) return;
+  if (restoring || resetting) return;
   window.clearTimeout(saveTimer);
   saveLocalWorkspace(buildSnapshot());
 }
@@ -1597,6 +1599,8 @@ function wireShell(): void {
 
   $("reset-workspace").onclick = () => {
     if (!window.confirm(t(lang, "resetWorkspaceConfirm"))) return;
+    resetting = true;
+    window.clearTimeout(saveTimer);
     clearLocalWorkspace();
     try { localStorage.removeItem("lwcd.watchlist"); } catch { /* optional */ }
     watchlist = defaultWatchlist();

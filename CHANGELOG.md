@@ -40,6 +40,9 @@
   shows the code only.
 - The desktop window is frameless with a self-drawn title bar and no native
   File / Edit / View menu.
+- **重置工作区** really resets now: it clears every `lwcd.*` key (not just the
+  workspace) and the unload save is suppressed during the reload, so the old
+  panes, drawings and switches no longer come back from memory.
 
 ### Added
 

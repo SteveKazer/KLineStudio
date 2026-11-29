@@ -1,6 +1,9 @@
 /** Chart indicators with editable parameters. Separates calculation from drawing. */
 import { HistogramSeries, LineSeries, type IChartApi, type ISeriesApi, type SeriesType } from "lightweight-charts";
 import type { Candle } from "./data";
+import type { Lang } from "./i18n";
+// legend.ts only imports types from this module, so there is no runtime cycle.
+import { formatValue, formatVolume } from "./legend";
 
 export const MAX_MA_LINES = 8;
 
@@ -395,14 +398,59 @@ export type LegendRow = { title: string; items: LegendValue[] };
 export class IndicatorLayer {
   private series: Array<ISeriesApi<SeriesType>> = [];
   private times: number[] = [];
-  private rows: Array<{ title: string; items: LegendSeries[] }> = [];
   private volumes: number[] = [];
+  /** Pane 0 holds the overlays drawn on the candles; panes 1..n hold one
+   *  oscillator each. Every block keeps its own legend element so the values
+   *  printed on screen always match the pane they belong to. */
+  private blocks: Array<{
+    pane: number;
+    title: string;
+    items: LegendSeries[];
+    refs: Array<{ el: HTMLElement; item: LegendSeries }>;
+  }> = [];
+  private readonly hasDom = typeof document !== "undefined";
 
-  constructor(private readonly chart: IChartApi) {}
+  constructor(private readonly chart: IChartApi, private readonly mainLegend?: HTMLElement) {}
 
-  /** Legend values for a bar time (the last bar when the time is unknown / off data). */
+  /** Legend values for a bar time (the last bar when the time is unknown). */
   valuesAt(time?: unknown): LegendRow[] {
-    if (!this.rows.length) return [];
+    if (!this.blocks.length) return [];
+    const index = this.indexFor(time);
+    if (index < 0) return [];
+    const out: LegendRow[] = [];
+    for (const block of this.blocks) {
+      const items: LegendValue[] = [];
+      for (const item of block.items) {
+        const value = item.values[index];
+        if (value == null || !Number.isFinite(value)) continue;
+        items.push({ name: item.name, color: item.color, value, volume: item.volume });
+      }
+      if (items.length) out.push({ title: block.title, items });
+    }
+    return out;
+  }
+
+  /** Which pane a legend row belongs to (0 = candles). */
+  paneOf(title: string): number {
+    return this.blocks.find((b) => b.title === title)?.pane ?? 0;
+  }
+
+  /** Reprint the value beside every legend name for the hovered bar. */
+  refreshLegendValues(time?: unknown, lang: Lang = "zh"): void {
+    if (!this.hasDom || !this.blocks.length) return;
+    const index = this.indexFor(time);
+    for (const block of this.blocks) {
+      for (const ref of block.refs) {
+        const value = index < 0 ? null : ref.item.values[index];
+        ref.el.textContent = value == null || !Number.isFinite(value)
+          ? "--"
+          : ref.item.volume ? formatVolume(value, lang) : formatValue(value);
+      }
+    }
+  }
+
+  private indexFor(time?: unknown): number {
+    if (!this.times.length) return -1;
     let index = this.times.length - 1;
     if (time != null) {
       const target = Number(time);
@@ -411,71 +459,121 @@ export class IndicatorLayer {
         if (found >= 0) index = found;
       }
     }
-    if (index < 0) return [];
-    const out: LegendRow[] = [];
-    for (const row of this.rows) {
-      const items: LegendValue[] = [];
-      for (const item of row.items) {
-        const value = item.values[index];
-        if (value == null || !Number.isFinite(value)) continue;
-        items.push({ name: item.name, color: item.color, value, volume: item.volume });
-      }
-      if (items.length) out.push({ title: row.title, items });
-    }
-    return out;
+    return index;
   }
 
-  update(candles: Candle[], config: IndicatorConfig): void {
+  /** The element that hosts a pane's legend: the wrapper for the candles, the
+   *  pane's own element for an oscillator. */
+  private hostFor(pane: number): HTMLElement | null {
+    if (!this.hasDom) return null;
+    if (pane === 0) return this.mainLegend ?? null;
+    const api = this.chart.panes()[pane];
+    const el = api?.getHTMLElement() ?? null;
+    if (!el) return null;
+    if (getComputedStyle(el).position === "static") el.style.position = "relative";
+    return el;
+  }
+
+  private renderBlock(pane: number, title: string, items: LegendSeries[]): Array<{ el: HTMLElement; item: LegendSeries }> | null {
+    const host = this.hostFor(pane);
+    if (!host) return null;
+    const root = document.createElement("div");
+    root.className = "legend-block";
+    if (pane > 0) root.classList.add("pane-legend");
+    const head = document.createElement("span");
+    head.className = "legend-title";
+    head.textContent = title;
+    root.append(head);
+    const refs: Array<{ el: HTMLElement; item: LegendSeries }> = [];
+    for (const item of items) {
+      const entry = document.createElement("span");
+      entry.className = "legend-item";
+      const dot = document.createElement("i");
+      dot.style.background = item.color;
+      const name = document.createElement("span");
+      name.className = "legend-name";
+      name.textContent = item.name;
+      const value = document.createElement("b");
+      value.className = "legend-value";
+      value.textContent = "--";
+      entry.append(dot, name, value);
+      root.append(entry);
+      refs.push({ el: value, item });
+    }
+    host.append(root);
+    return refs;
+  }
+
+  /** Attach any legend that could not be placed yet. `getHTMLElement()` is null
+   *  on the frame a pane is created, so this is retried after layout. */
+  private renderPending(): void {
+    if (!this.hasDom) return;
+    for (const block of this.blocks) {
+      if (block.refs.length) continue;
+      const refs = this.renderBlock(block.pane, block.title, block.items);
+      if (refs) block.refs = refs;
+    }
+  }
+
+  update(candles: Candle[], config: IndicatorConfig, lang: Lang = "zh"): void {
     this.clear();
     this.times = candles.map((c) => Number(c.time));
     this.volumes = volumeOf(candles);
-    this.rows = [];
-    const activeSubs = SUB_INDICATORS.filter((key) => config[key].enabled);
-    if (!activeSubs.length || !candles.length) {
-      this.chart.priceScale("right").applyOptions({ scaleMargins: { top: 0.1, bottom: 0.1 } });
-    }
     if (!candles.length) return;
-    const closes = candles.map((c) => Number(c.close));
     const times = candles.map((c) => c.time);
-    const legend = (title: string, items: LegendSeries[]): void => {
-      if (items.some((item) => item.values.some((v) => v != null))) this.rows.push({ title, items });
-    };
-    const line = (values: Nullable, color: string, scaleId?: string, width = 1) => {
-      const data = values.flatMap((v, i) => v == null || !Number.isFinite(v) ? [] : [{ time: times[i], value: v }]);
+    const closes = candles.map((c) => Number(c.close));
+
+    /** Draw a line into `pane` (0 = the candle pane). */
+    const line = (pane: number, values: Nullable, color: string, width = 1): void => {
+      const data = values.flatMap((v, i) =>
+        v == null || !Number.isFinite(v) ? [] : [{ time: times[i], value: v }]);
       if (!data.length) return;
-      const s = this.chart.addSeries(LineSeries, {
-        color, lineWidth: Math.max(1, Math.min(4, width)) as 1 | 2 | 3 | 4, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
-        ...(scaleId ? { priceScaleId: scaleId } : {}),
-      });
-      s.setData(data);
-      this.series.push(s);
+      const series = this.chart.addSeries(LineSeries, {
+        color,
+        lineWidth: Math.max(1, Math.min(4, width)) as 1 | 2 | 3 | 4,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+      }, pane);
+      series.setData(data);
+      this.series.push(series);
     };
 
-    // Each enabled sub-indicator owns an equal slice at the bottom. The main
-    // K-line scale stops above them so candles and sub-charts never overlap.
-    const slotH = activeSubs.length ? Math.min(0.19, 0.64 / activeSubs.length) : 0;
-    const subScales: string[] = [];
-    const setMargins = (id: string) => {
-      subScales.push(id);
-      const i = subScales.length - 1;
-      const bottom = 0.02 + i * slotH;
-      const top = 1 - 0.02 - (i + 1) * slotH;
-      this.chart.priceScale(id).applyOptions({ scaleMargins: { top, bottom } });
-      this.chart.priceScale("right").applyOptions({
-        scaleMargins: { top: 0.08, bottom: Math.min(0.82, 0.02 + activeSubs.length * slotH) },
-      });
+    const bars = (pane: number, values: Nullable, colorOf: (i: number) => string, volume = false): void => {
+      const data = values.flatMap((v, i) =>
+        v == null || !Number.isFinite(v) ? [] : [{ time: times[i], value: v, color: colorOf(i) }]);
+      if (!data.length) return;
+      const series = this.chart.addSeries(HistogramSeries, {
+        priceLineVisible: false,
+        lastValueVisible: false,
+        ...(volume ? { priceFormat: { type: "volume" as const } } : {}),
+      }, pane);
+      series.setData(data);
+      this.series.push(series);
     };
 
+    /** A fresh pane per oscillator: the candles never share space with them. */
+    const freshPane = (): number => {
+      const api = this.chart.addPane();
+      api.setStretchFactor(0.42);
+      return api.paneIndex();
+    };
+
+    const block = (pane: number, title: string, items: LegendSeries[]): void => {
+      this.blocks.push({ pane, title, items, refs: [] });
+    };
+
+    // ---- overlays on the candles (pane 0) -------------------------------
     if (config.ma.enabled) {
       const items: LegendSeries[] = [];
       config.ma.lines.forEach((row, i) => {
         if (!row.enabled) return;
         const values = sma(closes, row.period);
         const color = MA_COLORS[i % MA_COLORS.length];
-        line(values, color);
+        line(0, values, color);
         items.push({ name: `MA${row.period}`, color, values });
       });
-      legend("MA", items);
+      if (items.length) block(0, "MA", items);
     }
 
     if (config.boll.enabled) {
@@ -483,10 +581,10 @@ export class IndicatorLayer {
       const dev = stddev(closes, config.boll.period);
       const upper = mid.map((v, i) => v == null ? null : v + config.boll.mult * dev[i]!);
       const lower = mid.map((v, i) => v == null ? null : v - config.boll.mult * dev[i]!);
-      line(mid, "#f5a623");
-      line(upper, "#2962ff");
-      line(lower, "#2962ff");
-      legend("BOLL", [
+      line(0, mid, "#f5a623");
+      line(0, upper, "#2962ff");
+      line(0, lower, "#2962ff");
+      block(0, `BOLL(${config.boll.period},${config.boll.mult})`, [
         { name: "MID", color: "#f5a623", values: mid },
         { name: "UPPER", color: "#2962ff", values: upper },
         { name: "LOWER", color: "#2962ff", values: lower },
@@ -496,9 +594,9 @@ export class IndicatorLayer {
     if (config.expma.enabled) {
       const fast = ema(closes, config.expma.fast);
       const slow = ema(closes, config.expma.slow);
-      line(fast, "#f5a623");
-      line(slow, "#2962ff");
-      legend("EXPMA", [
+      line(0, fast, "#f5a623");
+      line(0, slow, "#2962ff");
+      block(0, `EXPMA(${config.expma.fast},${config.expma.slow})`, [
         { name: `EMA${config.expma.fast}`, color: "#f5a623", values: fast },
         { name: `EMA${config.expma.slow}`, color: "#2962ff", values: slow },
       ]);
@@ -506,49 +604,34 @@ export class IndicatorLayer {
 
     if (config.sar.enabled) {
       const points = sar(candles, config.sar.step, config.sar.max);
-      line(points.up, "#f23645");
-      line(points.down, "#089981");
-      legend("SAR", [
+      line(0, points.up, "#f23645");
+      line(0, points.down, "#089981");
+      block(0, `SAR(${config.sar.step},${config.sar.max})`, [
         { name: "SAR↑", color: "#f23645", values: points.up },
         { name: "SAR↓", color: "#089981", values: points.down },
       ]);
     }
 
+    // ---- oscillators, one pane each -------------------------------------
     if (config.volume.enabled) {
-      const scaleId = "ind-vol";
+      const pane = freshPane();
       const volumes = this.volumes;
-      const s = this.chart.addSeries(HistogramSeries, {
-        priceScaleId: scaleId, priceFormat: { type: "volume" }, priceLineVisible: false, lastValueVisible: false,
-      });
-      setMargins(scaleId);
-      s.setData(candles.map((c, i) => ({
-        time: c.time,
-        value: volumes[i],
-        color: Number(c.close) >= Number(c.open) ? "rgba(242,54,69,0.65)" : "rgba(8,153,129,0.65)",
-      })));
-      this.series.push(s);
-      legend("VOL", [{ name: "VOL", color: "#8c8c8c", values: volumes, volume: true }]);
+      bars(pane, volumes, (i) => Number(candles[i].close) >= Number(candles[i].open)
+        ? "rgba(242,54,69,0.65)" : "rgba(8,153,129,0.65)", true);
+      block(pane, "VOL", [{ name: "VOL", color: "#8c8c8c", values: volumes, volume: true }]);
     }
 
     if (config.macd.enabled) {
-      const scaleId = "ind-macd";
+      const pane = freshPane();
       const fast = ema(closes, config.macd.fast);
       const slow = ema(closes, config.macd.slow);
       const dif = fast.map((v, i) => v - slow[i]);
       const dea = ema(dif, config.macd.signal);
       const hist = dif.map((v, i) => (v - dea[i]) * 2);
-      const s = this.chart.addSeries(HistogramSeries, {
-        priceScaleId: scaleId, priceLineVisible: false, lastValueVisible: false,
-      });
-      setMargins(scaleId);
-      s.setData(dif.map((v, i) => ({
-        time: times[i], value: hist[i],
-        color: v - dea[i] >= 0 ? "rgba(242,54,69,0.75)" : "rgba(8,153,129,0.75)",
-      })));
-      this.series.push(s);
-      line(dif, "#f5a623", scaleId);
-      line(dea, "#2962ff", scaleId);
-      legend(`MACD(${config.macd.fast},${config.macd.slow},${config.macd.signal})`, [
+      bars(pane, hist, (i) => dif[i] - dea[i] >= 0 ? "rgba(242,54,69,0.75)" : "rgba(8,153,129,0.75)");
+      line(pane, dif, "#f5a623");
+      line(pane, dea, "#2962ff");
+      block(pane, `MACD(${config.macd.fast},${config.macd.slow},${config.macd.signal})`, [
         { name: "DIF", color: "#f5a623", values: dif },
         { name: "DEA", color: "#2962ff", values: dea },
         { name: "MACD", color: "#b07cff", values: hist },
@@ -556,13 +639,12 @@ export class IndicatorLayer {
     }
 
     if (config.kdj.enabled) {
-      const scaleId = "ind-kdj";
+      const pane = freshPane();
       const values = kdj(candles, config.kdj.period, config.kdj.k, config.kdj.d);
-      line(values.k, "#f5a623", scaleId);
-      line(values.d, "#2962ff", scaleId);
-      line(values.j, "#b07cff", scaleId);
-      setMargins(scaleId);
-      legend(`KDJ(${config.kdj.period},${config.kdj.k},${config.kdj.d})`, [
+      line(pane, values.k, "#f5a623");
+      line(pane, values.d, "#2962ff");
+      line(pane, values.j, "#b07cff");
+      block(pane, `KDJ(${config.kdj.period},${config.kdj.k},${config.kdj.d})`, [
         { name: "K", color: "#f5a623", values: values.k },
         { name: "D", color: "#2962ff", values: values.d },
         { name: "J", color: "#b07cff", values: values.j },
@@ -570,42 +652,38 @@ export class IndicatorLayer {
     }
 
     if (config.rsi.enabled) {
-      const scaleId = "ind-rsi";
+      const pane = freshPane();
       const values = rsi(closes, config.rsi.period);
-      line(values, "#b07cff", scaleId);
-      line(closes.map(() => 70), "rgba(140,140,140,0.5)", scaleId);
-      line(closes.map(() => 30), "rgba(140,140,140,0.5)", scaleId);
-      setMargins(scaleId);
-      legend(`RSI(${config.rsi.period})`, [{ name: "RSI", color: "#b07cff", values }]);
+      line(pane, values, "#b07cff");
+      line(pane, closes.map(() => 70), "rgba(140,140,140,0.5)");
+      line(pane, closes.map(() => 30), "rgba(140,140,140,0.5)");
+      block(pane, `RSI(${config.rsi.period})`, [{ name: "RSI", color: "#b07cff", values }]);
     }
 
     if (config.bias.enabled) {
-      const scaleId = "ind-bias";
+      const pane = freshPane();
       const values = bias(candles, config.bias.period);
-      line(values, "#f5a623", scaleId);
-      line(closes.map(() => 0), "rgba(140,140,140,0.5)", scaleId);
-      setMargins(scaleId);
-      legend(`BIAS(${config.bias.period})`, [{ name: "BIAS", color: "#f5a623", values }]);
+      line(pane, values, "#f5a623");
+      line(pane, closes.map(() => 0), "rgba(140,140,140,0.5)");
+      block(pane, `BIAS(${config.bias.period})`, [{ name: "BIAS", color: "#f5a623", values }]);
     }
 
     if (config.cci.enabled) {
-      const scaleId = "ind-cci";
+      const pane = freshPane();
       const values = cci(candles, config.cci.period);
-      line(values, "#f5a623", scaleId);
-      line(closes.map(() => 100), "rgba(140,140,140,0.5)", scaleId);
-      line(closes.map(() => -100), "rgba(140,140,140,0.5)", scaleId);
-      setMargins(scaleId);
-      legend(`CCI(${config.cci.period})`, [{ name: "CCI", color: "#f5a623", values }]);
+      line(pane, values, "#f5a623");
+      line(pane, closes.map(() => 100), "rgba(140,140,140,0.5)");
+      line(pane, closes.map(() => -100), "rgba(140,140,140,0.5)");
+      block(pane, `CCI(${config.cci.period})`, [{ name: "CCI", color: "#f5a623", values }]);
     }
 
     if (config.dmi.enabled) {
-      const scaleId = "ind-dmi";
+      const pane = freshPane();
       const values = dmi(candles, config.dmi.period);
-      line(values.pdi, "#f23645", scaleId);
-      line(values.mdi, "#089981", scaleId);
-      line(values.adx, "#f5a623", scaleId);
-      setMargins(scaleId);
-      legend(`DMI(${config.dmi.period})`, [
+      line(pane, values.pdi, "#f23645");
+      line(pane, values.mdi, "#089981");
+      line(pane, values.adx, "#f5a623");
+      block(pane, `DMI(${config.dmi.period})`, [
         { name: "PDI", color: "#f23645", values: values.pdi },
         { name: "MDI", color: "#089981", values: values.mdi },
         { name: "ADX", color: "#f5a623", values: values.adx },
@@ -613,37 +691,64 @@ export class IndicatorLayer {
     }
 
     if (config.obv.enabled) {
-      const scaleId = "ind-obv";
+      const pane = freshPane();
       const values = obv(candles, this.volumes);
-      line(values, "#2962ff", scaleId);
-      setMargins(scaleId);
-      legend("OBV", [{ name: "OBV", color: "#2962ff", values }]);
+      line(pane, values, "#2962ff");
+      block(pane, "OBV", [{ name: "OBV", color: "#2962ff", values }]);
     }
 
     if (config.wr.enabled) {
-      const scaleId = "ind-wr";
+      const pane = freshPane();
       const values = wr(candles, config.wr.period);
-      line(values, "#b07cff", scaleId);
-      line(closes.map(() => -20), "rgba(140,140,140,0.5)", scaleId);
-      line(closes.map(() => -80), "rgba(140,140,140,0.5)", scaleId);
-      setMargins(scaleId);
-      legend(`WR(${config.wr.period})`, [{ name: "WR", color: "#b07cff", values }]);
+      line(pane, values, "#b07cff");
+      line(pane, closes.map(() => -20), "rgba(140,140,140,0.5)");
+      line(pane, closes.map(() => -80), "rgba(140,140,140,0.5)");
+      block(pane, `WR(${config.wr.period})`, [{ name: "WR", color: "#b07cff", values }]);
     }
 
     if (config.psy.enabled) {
-      const scaleId = "ind-psy";
+      const pane = freshPane();
       const values = psy(candles, config.psy.period);
-      line(values, "#f5a623", scaleId);
-      line(closes.map(() => 50), "rgba(140,140,140,0.5)", scaleId);
-      setMargins(scaleId);
-      legend(`PSY(${config.psy.period})`, [{ name: "PSY", color: "#f5a623", values }]);
+      line(pane, values, "#f5a623");
+      line(pane, closes.map(() => 50), "rgba(140,140,140,0.5)");
+      block(pane, `PSY(${config.psy.period})`, [{ name: "PSY", color: "#f5a623", values }]);
+    }
+
+    // The candles get the lion's share; oscillators share the rest equally.
+    this.chart.panes()[0]?.setStretchFactor(3);
+    this.renderPending();
+    this.refreshLegendValues(undefined, lang);
+    // The pane elements of a freshly added pane appear a frame later.
+    if (this.hasDom) {
+      requestAnimationFrame(() => {
+        this.renderPending();
+        this.refreshLegendValues(undefined, lang);
+      });
+      window.setTimeout(() => {
+        this.renderPending();
+        this.refreshLegendValues(undefined, lang);
+      }, 80);
     }
   }
 
   clear(): void {
-    for (const s of this.series) this.chart.removeSeries(s);
+    for (const series of this.series) {
+      try {
+        this.chart.removeSeries(series);
+      } catch {
+        // Already removed together with its pane.
+      }
+    }
     this.series = [];
-    this.rows = [];
+    for (let i = this.chart.panes().length - 1; i >= 1; i--) {
+      try {
+        this.chart.removePane(i);
+      } catch {
+        // Pane already gone.
+      }
+    }
+    if (this.hasDom) this.mainLegend?.replaceChildren();
+    this.blocks = [];
     this.times = [];
     this.volumes = [];
   }

@@ -84,8 +84,19 @@
     <p class="dialog-note" data-i18n="styleHint"></p>
     <div id="style-fields"></div>
     <div class="dialog-actions">
-      <button id="style-cancel" class="btn"></button>
-      <button id="style-apply" class="btn primary"></button>
+      <button id="style-reset" class="btn" type="button" data-i18n="reset"></button>
+      <button id="style-cancel" class="btn" type="button" data-i18n="cancel"></button>
+      <button id="style-apply" class="btn primary" type="button" data-i18n="ok"></button>
+    </div>
+  </dialog>
+
+  <dialog id="ask-dialog">
+    <h3 id="ask-title"></h3>
+    <p class="dialog-note" id="ask-note"></p>
+    <input id="ask-input" type="text" />
+    <div class="dialog-actions">
+      <button id="ask-cancel" class="btn" type="button" data-i18n="cancel"></button>
+      <button id="ask-ok" class="btn primary" type="button" data-i18n="ok"></button>
     </div>
   </dialog>
 

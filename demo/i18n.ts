@@ -2,8 +2,8 @@ export type Lang = "zh" | "en";
 
 const DICT: Record<Lang, Record<string, string>> = {
   zh: {
-    appTitle: "K线工作台 · 画线工具",
-    brand: "画线工具",
+    appTitle: "K线工坊 · KLineStudio",
+    brand: "K线工坊",
     symbol: "品种",
     period: "周期",
     custom: "自定义",
@@ -140,6 +140,8 @@ const DICT: Record<Lang, Record<string, string>> = {
     resetWorkspace: "清空本地工作区",
     resetWorkspaceHint: "删除自动保存的窗格、画线和设置，重启后回到默认状态。",
     resetWorkspaceConfirm: "确认清空本地保存的窗格、画线和设置？此操作不可撤销。",
+    ok: "确定",
+    styleReverted: "已恢复为原来的样式。",
     resetWorkspaceDone: "本地工作区数据已清空。",
     autoSaved: "已自动保存",
     autoSaveOn: "自动保存工作区：画线、指标和自选在重启后自动恢复",
@@ -288,8 +290,8 @@ const DICT: Record<Lang, Record<string, string>> = {
     dataSourceFailed: "数据接口请求失败：{msg}",
   },
   en: {
-    appTitle: "K-Line Workbench · Drawing Tools",
-    brand: "Drawing tools",
+    appTitle: "K线工坊 · KLineStudio",
+    brand: "KLineStudio",
     symbol: "Symbol",
     period: "Period",
     custom: "Custom",
@@ -427,6 +429,8 @@ const DICT: Record<Lang, Record<string, string>> = {
     resetWorkspace: "Clear local workspace",
     resetWorkspaceHint: "Deletes the autosaved panes, drawings and settings; the next start is a fresh one.",
     resetWorkspaceConfirm: "Clear the locally saved panes, drawings and settings? This cannot be undone.",
+    ok: "OK",
+    styleReverted: "Style reverted.",
     resetWorkspaceDone: "Local workspace cleared.",
     autoSaved: "Autosaved",
     autoSaveOn: "Autosave the workspace: drawings, indicators and watchlists come back after a restart",

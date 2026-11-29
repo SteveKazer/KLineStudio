@@ -23,10 +23,12 @@
     "dev": "vite",
     "build": "tsc && tsc -p tsconfig.skill.json && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.skill.json",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.skill.json && tsc --noEmit -p tsconfig.demo.json",
     "demo": "vite --config vite.demo.config.ts",
     "build:demo": "vite build --config vite.demo.config.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "tauri build"
   },
   "peerDependencies": {
     "lightweight-charts": "^5.0.0"

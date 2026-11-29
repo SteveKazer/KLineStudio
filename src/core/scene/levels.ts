@@ -27,6 +27,17 @@ export function levelDash(lvl: LevelDef, s: DrawingStyle): string | undefined {
   return lvl.style ? dashFor({ ...s, lineStyle: lvl.style }) : dashFor(s);
 }
 
+/** Per-level stroke colour.
+ *
+ *  The factory level list ships each line with its own colour, which used to
+ *  shadow `style.color` completely: picking a new colour in the dialog changed
+ *  `style.color` while the channel stayed blue. The UI only ever edits a single
+ *  colour for the whole tool, so that colour wins and levels stay as the
+ *  fallback for drawings that have no top-level colour at all. */
+export function levelStroke(lvl: LevelDef, s: DrawingStyle): string {
+  return s.color ?? lvl.color ?? "#2962ff";
+}
+
 /** A segment continued past its ends to beyond the pane (TV extendLeft /
  *  extendRight of channel lines). */
 export function extendSeg(l: Pt, r: Pt, extL: boolean, extR: boolean, big: number): { l: Pt; r: Pt } {

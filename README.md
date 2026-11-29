@@ -1,6 +1,18 @@
-# lightweight-charts-drawing
+# K线工坊 · KLineStudio
 
-**[Desktop downloads](https://github.com/SteveKazer/lightweight-charts-drawing/releases/tag/desktop-v1.0.0)** (Windows x86/x64/arm64, macOS x64/arm64/universal, Linux x64/arm64/armv7l)
+**[Desktop downloads](https://github.com/SteveKazer/KLineStudio/releases)** — Windows x64/arm64, macOS x64/arm64, Linux x64/arm64.
+
+The desktop app is a [Tauri 2](https://tauri.app) shell around the same web
+build: the whole workbench (chart engine + UI) is plain TypeScript, and the
+native layer only owns the frameless window, the single-instance lock and the
+bundles. Builds are produced by GitHub Actions; see
+[Desktop build](#desktop-build) below.
+
+> **Upgrading from the Electron build (v1.x):** the Electron app stored data per
+> origin (`http://127.0.0.1:17823`), which a WebView cannot read. Open the old
+> app, use the ↓ button in the top bar to export the workspace JSON, then press
+> ↑ in KLineStudio to import it. Everything (panes, drawings, watchlists,
+> settings) travels in that file.
 
 TradingView-style drawing tools for [lightweight-charts](https://github.com/tradingview/lightweight-charts) v5:
 87 tools with TradingView's factory defaults, labels, hit tests, placement
@@ -238,8 +250,36 @@ lightweight-charts, so the chart library is not bundled twice.
 
 ```bash
 npm run demo        # dev server, demo/
-npm run build:demo  # dist-demo/ (GitHub Pages)
+npm run build:demo  # dist-demo/
 ```
+
+## Desktop build
+
+Requires [Rust](https://rustup.rs) (stable), Node 22 and, on Linux,
+`libwebkit2gtk-4.1-dev`. On Windows you also need the MSVC C++ build tools.
+
+```bash
+npm ci
+npm run desktop:dev     # tauri dev against the vite dev server
+npm run desktop:build   # tauri build -> src-tauri/target/release/bundle
+```
+
+The shell lives in `src-tauri/`:
+
+| File | Purpose |
+| --- | --- |
+| `tauri.conf.json` | product name `KLineStudio`, identifier `com.klinestudio.app`, frameless 1440×900 window, `frontendDist: ../dist-demo` |
+| `src/lib.rs` | window commands (`kline_window`, `kline_is_maximized`) and the single-instance plugin |
+| `capabilities/default.json` | only the window permissions the title bar needs |
+
+The page talks to the shell through `window.__TAURI__.core.invoke` (no npm
+dependency), and falls back to `window.klineDesktop` when the old Electron
+preload is present, so one build runs in a browser, Electron and Tauri.
+
+Releases are cut by tags: `git tag desktop-v1.2.0 && git push --tags` builds
+six bundles (Windows/macOS/Linux × x64/arm64) and attaches them to the release.
+32-bit Windows, Linux `armv7l` and macOS `universal` are intentionally not
+built.
 
 ## License
 

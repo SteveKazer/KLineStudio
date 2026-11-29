@@ -4,8 +4,8 @@
  */
 import type { CandlestickData, Time } from "lightweight-charts";
 
-export type Candle = CandlestickData<Time>;
-export type RawCandle = { time: number; open: number; high: number; low: number; close: number };
+export type Candle = CandlestickData<Time> & { volume?: number };
+export type RawCandle = { time: number; open: number; high: number; low: number; close: number; volume?: number };
 export type PeriodUnit = "m" | "h" | "d" | "w" | "mo";
 export type PeriodSpec = { id: string; label: string; unit: PeriodUnit; count: number };
 export type AdjustMode = "none" | "forward" | "backward";

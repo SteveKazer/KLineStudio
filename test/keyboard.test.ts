@@ -117,6 +117,29 @@ describe("keyboard option", () => {
     for (const m of managers.splice(0)) m.destroy();
   });
 
+  it("(d) setKeyboard toggles the window listeners without a reload", () => {
+    const { win, live } = installWindow();
+    const { chart, series } = fakeChart();
+    const dm = new DrawingManager(chart, series);
+    managers.push(dm);
+
+    const id = dm.add({ kind: "horizontal-line", points: [POINT] });
+    dm.select([id]);
+    dm.setKeyboard(false);
+    win.dispatchEvent(key("keydown", "Delete"));
+    win.dispatchEvent(key("keydown", "Backspace"));
+    expect(dm.drawings()).toHaveLength(1);
+
+    dm.setKeyboard(true);
+    const after = { ...live };
+    win.dispatchEvent(key("keydown", "Delete"));
+    expect(dm.drawings()).toHaveLength(0);
+    expect(dm.selection()).toEqual([]);
+    // The listeners are registered again and stay balanced.
+    dm.setKeyboard(true);
+    expect({ ...live }).toEqual(after);
+  });
+
   it("(a) keyboard: false registers no key listeners and keys leave drawings/selection alone", () => {
     const { win, live } = installWindow();
     const before = { ...live };

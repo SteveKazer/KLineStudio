@@ -12,7 +12,7 @@ import { tvTextLayout } from "../kinds/tv-text";
 import type { Scene, SceneItem } from "./types";
 import { channelLabelCutPoly, channelLabelItems, tvTextItems } from "./text";
 import { endArrowItems, SQUARE_ANCHORS } from "./lines";
-import { extendSeg, levelDash, levelFillOpacity, levelWidth } from "./levels";
+import { extendSeg, levelDash, levelFillOpacity, levelStroke, levelWidth } from "./levels";
 
 /** Parallel channel anchors (TV line-tool-parallel-channel): p0, p1, their
  *  copies on the second line, the two middle points; `dy` = the second
@@ -50,15 +50,17 @@ export function sceneMultiChannel(pts: Pt[], selected: boolean, s: DrawingStyle,
   const fillO = levelFillOpacity(s);
   const fill = s.backgroundColor ?? s.color;
   const items: SceneItem[] = [];
-  levels.slice(1).forEach((hi, i) => {
-    const lo = at(levels[i].coeff);
-    const up = at(hi.coeff);
-    items.push({ t: "polygon", pts: [lo.l, lo.r, up.r, up.l], fill, fillOpacity: fillO, stroke: "transparent" });
-  });
+  if (s.fillBackground !== false) {
+    levels.slice(1).forEach((hi, i) => {
+      const lo = at(levels[i].coeff);
+      const up = at(hi.coeff);
+      items.push({ t: "polygon", pts: [lo.l, lo.r, up.r, up.l], fill, fillOpacity: fillO, stroke: "transparent" });
+    });
+  }
   for (const lvl of levels) {
     const g = at(lvl.coeff);
     items.push({ t: "hit", a: g.l, b: g.r, width: 12 });
-    items.push({ t: "line", a: g.l, b: g.r, stroke: lvl.color, strokeWidth: lvl.width ?? s.width, dash: levelDash(lvl, s) });
+    items.push({ t: "line", a: g.l, b: g.r, stroke: levelStroke(lvl, s), strokeWidth: lvl.width ?? s.width, dash: levelDash(lvl, s) });
   }
   if (selected) items.push({ t: "anchors", pts: anchors, squares: SQUARE_ANCHORS.parallelChannel });
   return items;
@@ -101,15 +103,17 @@ export function sceneParallelChannel(pts: Pt[], selected: boolean, s: DrawingSty
   const clip = cutPoly && cutPoly.length ? "cut" : undefined;
   const items: SceneItem[] = [];
   if (clip) items.push({ t: "clip", name: clip, polys: [cutPoly!] });
-  levels.slice(1).forEach((hi, i) => {
-    const lo = at(levels[i].coeff);
-    const up = at(hi.coeff);
-    items.push({ t: "polygon", pts: [lo.l, lo.r, up.r, up.l], fill, fillOpacity: fillO, stroke: "transparent" });
-  });
+  if (s.fillBackground !== false) {
+    levels.slice(1).forEach((hi, i) => {
+      const lo = at(levels[i].coeff);
+      const up = at(hi.coeff);
+      items.push({ t: "polygon", pts: [lo.l, lo.r, up.r, up.l], fill, fillOpacity: fillO, stroke: "transparent" });
+    });
+  }
   for (const lvl of levels) {
     const g = at(lvl.coeff);
     items.push({ t: "hit", a: g.l, b: g.r, width: 12 });
-    items.push({ t: "line", a: g.l, b: g.r, stroke: lvl.color, strokeWidth: levelWidth(lvl, s), dash: levelDash(lvl, s), clip });
+    items.push({ t: "line", a: g.l, b: g.r, stroke: levelStroke(lvl, s), strokeWidth: levelWidth(lvl, s), dash: levelDash(lvl, s), clip });
   }
   items.push(...channelLabelItems(ed.e, ed.t, ed.i, ed.n, s));
   if (selected) items.push({ t: "anchors", pts: anchors, squares: SQUARE_ANCHORS.parallelChannel });

@@ -16,7 +16,9 @@ export const ICONS: Record<string, string> = {
   eye: svg('<path d="M4 14c2.6-4.6 6-7 10-7s7.4 2.4 10 7c-2.6 4.6-6 7-10 7s-7.4-2.4-10-7z"/><circle cx="14" cy="14" r="3"/>'),
   eyeOff: svg('<path d="M4 14c2.6-4.6 6-7 10-7s7.4 2.4 10 7c-2.6 4.6-6 7-10 7s-7.4-2.4-10-7z"/><circle cx="14" cy="14" r="3"/><path d="M6 22 22 6"/>'),
   trash: svg('<path d="M6 8h16M11 8V5.5h6V8M8 8l1 14.5h10L20 8M12 12v7M16 12v7"/>'),
-  sync: svg('<path d="M8.5 10.5A6 6 0 0 1 20 8M19.5 17.5A6 6 0 0 1 8 20"/><path d="M20 4v4h-4M8 24v-4h4"/>'),
+  // 周期同步: two arrows chasing each other around a centre dot — the periods
+  // stay in lockstep. Reads clearly at 28px, unlike the old plain swap arrows.
+  sync: svg('<path d="M6.9 11.4a7 7 0 0 1 11.9-3.6"/><path d="M19.4 4.4v3.6h-3.6"/><path d="M21.1 16.6a7 7 0 0 1-11.9 3.6"/><path d="M8.6 23.6V20h3.6"/><circle cx="14" cy="14" r="1.9"/>'),
   download: svg('<path d="M14 5v12M9 12.5l5 5 5-5M6 22h16"/>'),
   upload: svg('<path d="M14 18V6M9 10.5l5-5 5 5M6 22h16"/>'),
   anchor: svg('<circle cx="14" cy="7.5" r="2.3"/><path d="M14 9.8V23M9.5 13h9M6.5 16.5c0 4 3.5 6.5 7.5 6.5s7.5-2.5 7.5-6.5"/>'),

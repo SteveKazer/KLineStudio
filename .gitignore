@@ -28,6 +28,10 @@ desktop/release*/
 desktop/asar-tmp/
 desktop/app-patched.asar
 
+# Tauri build output
+src-tauri/target/
+src-tauri/gen/schemas/
+
 # Claude
 .claude/
 

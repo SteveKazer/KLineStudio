@@ -17,59 +17,81 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
-            label: win-x86
-            args: --win --ia32
+          # Six targets: x64 + arm64 on Windows, macOS and Linux.
+          # 32-bit (ia32) and Linux armv7l are intentionally gone.
           - os: windows-latest
             label: win-x64
-            args: --win --x64
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
           - os: windows-latest
             label: win-arm64
-            args: --win --arm64
-          - os: macos-latest
-            label: mac-x64
-            args: --mac --x64
+            target: aarch64-pc-windows-msvc
+            bundles: nsis
           - os: macos-latest
             label: mac-arm64
-            args: --mac --arm64
+            target: aarch64-apple-darwin
+            bundles: dmg
           - os: macos-latest
-            label: mac-universal
-            args: --mac --universal
-          - os: ubuntu-latest
+            label: mac-x64
+            target: x86_64-apple-darwin
+            bundles: dmg
+          - os: ubuntu-22.04
             label: linux-x64
-            args: --linux --x64
-          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+          - os: ubuntu-24.04-arm
             label: linux-arm64
-            args: --linux --arm64
-          - os: ubuntu-latest
-            label: linux-armv7l
-            args: --linux --armv7l
+            target: aarch64-unknown-linux-gnu
+            bundles: deb,appimage
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: ${{ matrix.target }}
+
+      - name: Linux system libraries
+        if: startsWith(matrix.os, 'ubuntu')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
       - name: Install workbench dependencies
         run: npm ci
-      - name: Build demo with relative asset paths
-        run: npm run build:demo -- --base ./
-      - name: Install desktop dependencies
-        working-directory: desktop
-        run: npm ci
-      - name: Package app
-        working-directory: desktop
-        run: node prepare.js && npx electron-builder ${{ matrix.args }} --publish never
-      - uses: actions/upload-artifact@v4
+
+      - name: Type check and unit tests
+        run: |
+          npm run typecheck
+          npm run test
+
+      # tauri-action runs `beforeBuildCommand` (npm run build:demo) itself.
+      - name: Build Tauri bundles
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+
+      - name: Collect installers
+        uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.label }}
           path: |
-            desktop/release/*.exe
-            desktop/release/*.msi
-            desktop/release/*.dmg
-            desktop/release/*.zip
-            desktop/release/*.AppImage
-            desktop/release/*.tar.xz
-            desktop/release/*.deb
+            src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
+            src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb
+            src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
           if-no-files-found: error
 
   release:
@@ -86,12 +108,14 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          name: KLine Workbench ${{ github.ref_name }}
+          name: K线工坊 KLineStudio ${{ github.ref_name }}
           body: |
-            Desktop builds of the K-line drawing workbench. All binaries are unsigned:
-            on Windows choose "More info → Run anyway"; on macOS right-click → Open.
-            Data comes from the free East Money public quote API; the built-in
-            catalogue is the three A-share indices.
+            K线工坊 / KLineStudio 桌面版，Windows、macOS、Linux 各 x64 + arm64。
+
+            安装包未签名：Windows 若提示"已保护你的电脑"，点"更多信息 → 仍要运行"；
+            macOS 首次打开请右键 → 打开。
+
+            行情来自东方财富公开接口；内置品种为上证指数、深证成指、创业板指。
           files: artifacts/*
           fail_on_unmatched_files: false
         env:

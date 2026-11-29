@@ -9,9 +9,9 @@
  * `window.dm` / `window.chart` / `window.series` always point at the active
  * pane; `window.lwcd` is the library module.
  */
-import { CandlestickSeries, createChart, type IChartApi, type ISeriesApi } from "lightweight-charts";
+import { CandlestickSeries, createChart, CrosshairMode, type IChartApi, type ISeriesApi } from "lightweight-charts";
 import * as lwcd from "../src";
-import { DrawingManager, isAnchorable, VERSION, type Drawing, type DrawingKind, type MagnetMode, type NewDrawing } from "../src";
+import { DrawingManager, isAnchorable, VERSION, type Drawing, type DrawingKind, type DrawingStyle, type MagnetMode, type NewDrawing } from "../src";
 import { ICONS } from "./icons";
 import { TOOL_GROUPS, type ToolEntry } from "./tool-groups";
 import {
@@ -27,8 +27,8 @@ import {
   defaultIndicators, IndicatorLayer, normalizeIndicators, type IndicatorConfig,
 } from "./indicators";
 import { applyStyleToDrawings, effectiveStyle, isChannelKind, type StylePatch } from "./drawing-style";
+import { askConfirm, askText } from "./dialog";
 import { makeLabelFormatter } from "./labels";
-import { renderLegend } from "./legend";
 import { SupportResistanceLayer } from "./support-resistance";
 import {
   INDEX_GROUP_ID, addGroup, addToGroup, defaultWatchlist, isFavorite,
@@ -384,6 +384,8 @@ function refreshChartMeta(pane: Pane): void {
   const full = displayCode(pane.state.symbol) === name ? name : `${name} (${displayCode(pane.state.symbol)})`;
   pane.chartNameEl.textContent = full;
   pane.chartNameEl.title = full;
+  // A restored pane may only carry a code: look the name up in the background.
+  ensureName(pane.state.symbol);
   const fav = isFavorite(watchlist, pane.state.symbol);
   pane.chartStar.textContent = fav ? "★" : "☆";
   pane.chartStar.classList.toggle("on", fav);
@@ -434,15 +436,21 @@ function buildRail(): void {
   };
   const sep = () => rail.append(el("div", "rail-sep"));
 
-  const arm = (kind: string): void => {
+  const arm = async (kind: string): Promise<void> => {
     closeFlyout();
     if (!activePane) return;
     if (kind === "multi-channel") {
-      const raw = window.prompt(t(lang, "channelPrompt"), String(channelCount));
-      if (raw == null) return;
+      const raw = await askText({
+        title: t(lang, "channelPrompt"),
+        value: String(channelCount),
+        ok: t(lang, "ok"),
+        cancel: t(lang, "cancel"),
+      });
+      if (raw == null || raw === "") return;
       const n = Math.floor(Number(raw));
       if (!Number.isFinite(n)) return;
       channelCount = Math.max(1, Math.min(50, n));
+      if (!activePane) return;
     }
     activePane.dm.setTool(kind as DrawingKind);
     // A drawing tool is not a selection tool: hide the selection bar until
@@ -665,10 +673,36 @@ function groupTitle(group: WatchGroup): string {
   return group.id === INDEX_GROUP_ID ? t(lang, "indexGroup") : group.name;
 }
 
+/** Codes whose name we are fetching right now, so a re-render cannot spam the
+ *  search endpoint. */
+const namePending = new Set<string>();
+
+/** Fill in a missing display name once, then repaint the parts that show it. */
+function ensureName(code: string): void {
+  if (symbolInfo(code) || namePending.has(code)) return;
+  namePending.add(code);
+  void (async () => {
+    try {
+      const found = await searchEastmoney(displayCode(code));
+      const hit = found.find((s) => s.code.replace(/^[^.]*\./, "") === displayCode(code)) ?? found[0];
+      if (hit) {
+        rememberSymbols([{ ...hit, code }]);
+        refreshAllHeaders();
+        renderWatchlist();
+      }
+    } catch {
+      // Offline: the code alone is still a valid label.
+    } finally {
+      namePending.delete(code);
+    }
+  })();
+}
+
 function makeWatchRow(group: WatchGroup, symbol: string): HTMLElement {
   const row = el("div", `watch-symbol${activePane?.state.symbol === symbol ? " active" : ""}`);
   row.title = t(lang, "openChart", { symbol });
   row.append(el("span", "code", displayCode(symbol)), el("span", "sname", symbolName(symbol, lang)));
+  ensureName(symbol);
   const del = el("button", "del", "×");
   del.title = t(lang, "removeFromGroup");
   del.onclick = (e) => {
@@ -709,10 +743,15 @@ function makeGroupBlock(group: WatchGroup): HTMLElement {
   if (group.id !== INDEX_GROUP_ID) {
     const rename = el("button", "gbtn", "✎");
     rename.title = t(lang, "renameGroup");
-    rename.onclick = (e) => {
+    rename.onclick = async (e) => {
       e.stopPropagation();
-      const name = window.prompt(t(lang, "groupPrompt"), group.name);
-      if (name == null) return;
+      const name = await askText({
+        title: t(lang, "renameGroup"),
+        value: group.name,
+        ok: t(lang, "ok"),
+        cancel: t(lang, "cancel"),
+      });
+      if (name == null || !name) return;
       renameGroup(watchlist, group.id, name);
       renderWatchlist();
       scheduleSave();
@@ -887,14 +926,52 @@ function setPanePeriod(pane: Pane, period: PeriodSpec): void {
   scheduleSave();
 }
 
-/** Toggle the rail's 周期同步 button: what is on screen stays on screen. */
+/** Toggle the rail's 周期同步 button.
+ *
+ *  On: the per-period buckets are merged into one shared bucket, so lines drawn
+ *  on any timeframe show up everywhere.
+ *  Off: the shared list is copied into every period bucket, so switching
+ *  timeframe never makes the drawings look lost. Each period can then diverge
+ *  again independently. */
 function setPeriodSync(on: boolean): void {
   if (on === prefs.periodSync) return;
   const open = panes.map((pane) => ({ pane, list: JSON.parse(pane.dm.exportJSON()) as unknown[] }));
   prefs.periodSync = on;
   savePrefs();
   for (const { pane, list } of open) {
-    pane.drawingsBySymbol.set(drawingKey(pane.state.symbol, pane.state.period), list);
+    const symbol = pane.state.symbol;
+    const prefix = `${symbol}|`;
+    if (on) {
+      const merged = [...list];
+      for (const [key, bucket] of pane.drawingsBySymbol) {
+        if (key === symbol || key.startsWith(prefix)) merged.push(...bucket);
+      }
+      // Drop geometrically identical copies coming from several period buckets.
+      const seen = new Set<string>();
+      const dedup: unknown[] = [];
+      for (const d of merged) {
+        const sig = JSON.stringify(d);
+        if (seen.has(sig)) continue;
+        seen.add(sig);
+        dedup.push(d);
+      }
+      for (const key of [...pane.drawingsBySymbol.keys()]) {
+        if (key.startsWith(prefix)) pane.drawingsBySymbol.delete(key);
+      }
+      pane.drawingsBySymbol.set(symbol, dedup);
+    } else {
+      const periods = new Set<string>(PRESET_PERIODS.map((p) => p.id));
+      periods.add(pane.state.period.id);
+      for (const key of pane.drawingsBySymbol.keys()) {
+        if (key.startsWith(prefix)) periods.add(key.slice(prefix.length));
+      }
+      for (const id of periods) {
+        pane.drawingsBySymbol.set(`${symbol}|${id}`, JSON.parse(JSON.stringify(list)) as unknown[]);
+      }
+    }
+    // The bucket keys just changed: reload so what is on screen matches the
+    // bucket the pane now reads from.
+    loadDrawings(pane);
   }
   refreshRail();
   scheduleSave();
@@ -933,7 +1010,8 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   const chartEl = el("div", "chart");
   const gapLayer = el("div", "gap-layer");
   const legendEl = el("div", "chart-legend");
-  legendEl.hidden = true;
+  // No `hidden`: the legend hides itself while empty (`:empty { display: none }`)
+  // and the indicator layer fills it as soon as an overlay is switched on.
   const selbar = el("div", "selbar");
   selbar.hidden = true;
   const editor = el("textarea", "editor");
@@ -969,7 +1047,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     grid: { vertLines: { color: "#1f1f1f" }, horzLines: { color: "#1f1f1f" } },
     rightPriceScale: { borderColor: "#2e2e2e", invertScale: state.invert },
     timeScale: { borderColor: "#2e2e2e", rightOffset: 12 },
-    crosshair: { vertLine: { color: "#9598a1", labelBackgroundColor: "#363a45" }, horzLine: { color: "#9598a1", labelBackgroundColor: "#363a45" } },
+    crosshair: { mode: CrosshairMode.Normal, vertLine: { color: "#9598a1", labelBackgroundColor: "#363a45" }, horzLine: { color: "#9598a1", labelBackgroundColor: "#363a45" } },
   });
   const series = chart.addSeries(CandlestickSeries, {
     upColor: "#f23645", downColor: "#089981", borderVisible: false,
@@ -988,11 +1066,12 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   dm.setStayInDrawingMode(keep);
   dm.setFormatLabel(makeLabelFormatter(lang));
   const gapOverlay = new GapOverlay(gapLayer, chart, series);
-  const indicatorLayer = new IndicatorLayer(chart);
+  const indicatorLayer = new IndicatorLayer(chart, legendEl);
   const srLayer = new SupportResistanceLayer(series);
-  // Hovering the chart prints the indicator values of that bar.
+  // Hovering any pane prints that bar's values on every legend: the candles
+  // carry the overlays, each oscillator legend sits in its own pane.
   chart.subscribeCrosshairMove((param) => {
-    renderLegend(legendEl, indicatorLayer.valuesAt(param.time), lang);
+    indicatorLayer.refreshLegendValues(param.time, lang);
   });
 
   const pane = {
@@ -1029,8 +1108,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   };
   pane.applyGaps = () => gapOverlay.update(pane.candles, pane.state.gapCount, pane.state.gapsOn);
   pane.applyIndicators = () => {
-    indicatorLayer.update(pane.candles, pane.state.indicators);
-    renderLegend(legendEl, indicatorLayer.valuesAt(), lang);
+    indicatorLayer.update(pane.candles, pane.state.indicators, lang);
   };
   pane.applySR = () => srLayer.update(pane.candles, pane.state.srCount, pane.state.srOn, lang);
   pane.snapshot = () => ({
@@ -1318,7 +1396,7 @@ function applyLanguage(): void {
   for (const p of panes) {
     p.dm.setFormatLabel(makeLabelFormatter(lang));
     p.applySR();
-    renderLegend(p.legendEl, p.indicatorLayer.valuesAt(), lang);
+    p.indicatorLayer.refreshLegendValues(undefined, lang);
   }
   $<HTMLInputElement>("symbol-search").placeholder = t(lang, "searchPlaceholder");
   refreshAllHeaders();
@@ -1335,6 +1413,8 @@ function applyLanguage(): void {
 }
 
 let stylePane: Pane | null = null;
+/** Style of every drawing the dialog opened on, so 取消 can put it back. */
+let styleUndo: Array<{ id: string; style: DrawingStyle }> = [];
 
 function hexColor(value: string): string {
   return /^#[0-9a-f]{6}$/i.test(value) ? value : "#2962ff";
@@ -1346,6 +1426,7 @@ function openStyleDialog(pane: Pane): void {
   stylePane = pane;
   const drawings = ids.map((id) => pane.dm.get(id)).filter((d): d is Drawing => !!d);
   if (!drawings.length) return;
+  styleUndo = drawings.map((d) => ({ id: d.id, style: JSON.parse(JSON.stringify(d.style)) as DrawingStyle }));
   const first = effectiveStyle(drawings[0]);
   const hasChannel = drawings.some((d) => isChannelKind(d.kind));
   const hasMulti = drawings.some((d) => d.kind === "multi-channel");
@@ -1408,32 +1489,63 @@ function openStyleDialog(pane: Pane): void {
       row("styleChannels").append(channels);
     }
   }
+  // Live preview: every edit repaints the selection immediately, so 关闭填充 /
+  // 改颜色 no longer needs an extra click to become visible.
+  root.oninput = previewStyle;
+  root.onchange = previewStyle;
   $<HTMLDialogElement>("style-dialog").showModal();
+}
+
+/** The style dialog's current controls as a patch. */
+function stylePatchFromForm(): StylePatch {
+  const patch: StylePatch = {
+    color: $<HTMLInputElement>("style-color").value,
+    lineStyle: $<HTMLSelectElement>("style-line").value as StylePatch["lineStyle"],
+    width: Math.max(1, Math.min(12, Math.floor(Number($<HTMLInputElement>("style-width").value) || 1))),
+  };
+  const root = $("style-fields");
+  if (root.dataset.channel) {
+    patch.fillBackground = $<HTMLInputElement>("style-fill").checked;
+    patch.backgroundColor = $<HTMLInputElement>("style-bg").value;
+    patch.transparency = Math.max(0, Math.min(100, Number($<HTMLInputElement>("style-trans").value) || 0));
+    if (root.dataset.multi) {
+      patch.channelCount = Math.max(1, Math.min(50, Math.floor(Number($<HTMLInputElement>("style-channels").value) || 2)));
+    }
+  }
+  return patch;
+}
+
+function previewStyle(): void {
+  if (!stylePane) return;
+  applyStyleToDrawings(stylePane.dm, stylePane.dm.selection(), stylePatchFromForm());
+}
+
+/** Put every drawing back the way the dialog found it. */
+function undoStylePreview(): void {
+  if (!stylePane) return;
+  for (const { id, style } of styleUndo) {
+    const d = stylePane.dm.get(id);
+    if (d) stylePane.dm.update({ ...d, style } as Drawing);
+  }
 }
 
 function wireStyle(): void {
   const dialog = $<HTMLDialogElement>("style-dialog");
-  $("style-cancel").onclick = () => dialog.close();
+  $("style-cancel").onclick = () => {
+    undoStylePreview();
+    dialog.close();
+  };
+  $("style-reset").onclick = () => {
+    // Restore what was there before the dialog opened, then rebuild the
+    // controls from that state so the form matches the chart again.
+    undoStylePreview();
+    flash(t(lang, "styleReverted"));
+    dialog.close();
+    if (stylePane) openStyleDialog(stylePane);
+  };
   $("style-apply").onclick = () => {
     if (!stylePane) return;
-    const root = $("style-fields");
-    const color = $<HTMLInputElement>("style-color");
-    const line = $<HTMLSelectElement>("style-line");
-    const width = $<HTMLInputElement>("style-width");
-    const patch: StylePatch = {
-      color: color.value,
-      lineStyle: line.value as StylePatch["lineStyle"],
-      width: Math.max(1, Math.min(12, Math.floor(Number(width.value) || 1))),
-    };
-    if (root.dataset.channel) {
-      patch.fillBackground = $<HTMLInputElement>("style-fill").checked;
-      patch.backgroundColor = $<HTMLInputElement>("style-bg").value;
-      patch.transparency = Math.max(0, Math.min(100, Number($<HTMLInputElement>("style-trans").value) || 0));
-      if (root.dataset.multi) {
-        patch.channelCount = Math.max(1, Math.min(50, Math.floor(Number($<HTMLInputElement>("style-channels").value) || 2)));
-      }
-    }
-    const changed = applyStyleToDrawings(stylePane.dm, stylePane.dm.selection(), patch);
+    const changed = applyStyleToDrawings(stylePane.dm, stylePane.dm.selection(), stylePatchFromForm());
     dialog.close();
     flash(t(lang, changed ? "styleApplied" : "styleLocked"));
   };
@@ -1557,9 +1669,9 @@ function wireShell(): void {
   });
 
   $("version").textContent = `v${VERSION}`;
-  $("github").setAttribute("href", "https://github.com/SteveKazer/lightweight-charts-drawing");
+  $("github").setAttribute("href", "https://github.com/SteveKazer/KLineStudio");
   $("github").innerHTML = `${ICONS.github} GitHub`;
-  $("contact").setAttribute("href", "https://github.com/SteveKazer/lightweight-charts-drawing/issues");
+  $("contact").setAttribute("href", "https://github.com/SteveKazer/KLineStudio/issues");
 
   const settingsDialog = $<HTMLDialogElement>("settings-dialog");
   const navItems = Array.from(settingsDialog.querySelectorAll<HTMLButtonElement>(".nav-item"));
@@ -1597,8 +1709,13 @@ function wireShell(): void {
     flash(t(lang, "keyboardSaving"));
   };
 
-  $("reset-workspace").onclick = () => {
-    if (!window.confirm(t(lang, "resetWorkspaceConfirm"))) return;
+  $("reset-workspace").onclick = async () => {
+    if (!(await askConfirm({
+      title: t(lang, "resetWorkspace"),
+      note: t(lang, "resetWorkspaceConfirm"),
+      ok: t(lang, "ok"),
+      cancel: t(lang, "cancel"),
+    }))) return;
     resetting = true;
     window.clearTimeout(saveTimer);
     clearLocalWorkspace();
@@ -1608,10 +1725,15 @@ function wireShell(): void {
     window.location.reload();
   };
 
-  $("add-group").onclick = () => {
-    const name = window.prompt(t(lang, "groupPrompt"), "");
+  $("add-group").onclick = async () => {
+    const name = await askText({
+      title: t(lang, "newGroup"),
+      value: "",
+      ok: t(lang, "ok"),
+      cancel: t(lang, "cancel"),
+    });
     if (name == null) return;
-    addGroup(watchlist, name.trim() || t(lang, "newGroup"));
+    addGroup(watchlist, name || t(lang, "newGroup"));
     renderWatchlist();
     scheduleSave();
   };
@@ -1786,16 +1908,50 @@ function wireWebDav(): void {
 }
 
 /** Frameless Electron window: the page draws its own title bar and buttons. */
+type DesktopShell = {
+  minimize(): void;
+  toggleMaximize(): void;
+  close(): void;
+  onMaximizeChange?(cb: (maximized: boolean) => void): void;
+  platform?: string;
+};
+
+/** The desktop shell, whichever one is hosting us: the Electron preload
+ *  (`window.klineDesktop`) or Tauri 2 (`window.__TAURI__.core.invoke`). */
+function desktopShell(): DesktopShell | null {
+  const host = window as unknown as {
+    klineDesktop?: DesktopShell;
+    __TAURI__?: { core?: { invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> } };
+  };
+  if (host.klineDesktop) return host.klineDesktop;
+  const tauri = host.__TAURI__?.core;
+  if (!tauri) return null;
+  const call = (action: string): void => {
+    void tauri.invoke("kline_window", { action }).catch(() => {});
+  };
+  return {
+    platform: "tauri",
+    minimize: () => call("minimize"),
+    toggleMaximize: () => call("toggle-maximize"),
+    close: () => call("close"),
+    onMaximizeChange: (cb) => {
+      let last = false;
+      const sync = (): void => {
+        void tauri.invoke<boolean>("kline_is_maximized").then((maximized) => {
+          if (maximized !== last) {
+            last = maximized;
+            cb(maximized);
+          }
+        }).catch(() => {});
+      };
+      window.addEventListener("resize", sync);
+      sync();
+    },
+  };
+}
+
 function wireDesktop(): void {
-  const api = (window as unknown as {
-    klineDesktop?: {
-      minimize(): void;
-      toggleMaximize(): void;
-      close(): void;
-      onMaximizeChange?(cb: (maximized: boolean) => void): void;
-      platform?: string;
-    };
-  }).klineDesktop;
+  const api = desktopShell();
   if (!api) return;
   document.body.classList.add("desktop");
   $("titlebar").hidden = false;

@@ -2,7 +2,31 @@
 
 ## Unreleased
 
+### Changed (fork)
+
+- **Desktop shell moved from Electron to Tauri 2.** The repository is now
+  **KLineStudio / K线工坊**. `src-tauri/` owns a frameless 1440×900 window, a
+  single-instance lock and the bundles; the page keeps its self-drawn title
+  bar and reaches the shell through `window.__TAURI__.core.invoke`, with the
+  Electron preload still supported as a fallback.
+- Release workflow builds **six** targets — Windows, macOS and Linux on x64
+  and arm64. Windows 32-bit, Linux `armv7l` and macOS `universal` are gone;
+  macOS x64 is cross-compiled on the arm64 runner.
+- The style dialog previews live and has **恢复默认 / 取消 / 应用**: 取消 puts
+  the original style back, 应用 keeps it.
+
 ### Added (fork)
+
+- Every oscillator gets **its own pane** (`chart.addPane()`), with the candles
+  alone when no indicator is on. Each pane's top-left legend shows the
+  indicator name *and its parameters* (`MACD(12,26,9)`, `KDJ(9,3,3)`, …) plus
+  the value at the hovered bar, updated as the crosshair moves.
+- Indicator names learned from the live source are cached in
+  `lwcd.symbols`, so watchlists and panes keep showing 名称 + 代码 after a
+  restart; a bare code triggers a one-off lookup.
+- In-app text/confirm dialogs (`demo/dialog.ts`). `window.prompt` does not
+  exist in Electron and is unavailable in Tauri's WebView, which is why
+  新建分组 and 多通道数 did nothing in the desktop build.
 
 - Sidebar groups are back: the built-in **指数组合** starts with 上证指数 /
   深证成指 / 创业板指, and **＋** in the sidebar header creates more groups.
@@ -45,6 +69,18 @@
 - **重置工作区** really resets now: it clears every `lwcd.*` key (not just the
   workspace) and the unload save is suppressed during the reload, so the old
   panes, drawings and switches no longer come back from memory.
+- Channel colour and fill finally obey the dialog: `sceneParallelChannel` /
+  `sceneMultiChannel` painted the background unconditionally, and the factory
+  `levels[].color` shadowed `style.color`, so a channel stayed blue and kept
+  its fill no matter what was picked. Fill now honours `fillBackground`, and
+  the drawing colour wins over the factory level colours.
+- **周期同步** keeps the drawings when it is switched off: the shared list is
+  copied into every period bucket instead of only the period on screen, and
+  turning it on merges the per-period buckets, so lines no longer vanish after
+  a timeframe change.
+- The crosshair uses `CrosshairMode.Normal`, so its centre follows the pointer
+  instead of snapping to the nearest bar's open/high/low/close.
+- The 周期同步 rail icon is redrawn (two chasing arrows around a centre dot).
 
 ### Added
 

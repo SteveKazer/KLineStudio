@@ -58,10 +58,26 @@ function fakeChart(): IChartApi {
     setData: vi.fn(),
     applyOptions: vi.fn(),
   });
+  // One pane exists (the candles); addPane/removePane mirror the real API so
+  // the layer can give every oscillator its own pane.
+  let paneCount = 1;
+  const paneApi = (index: number) => ({
+    paneIndex: () => index,
+    setStretchFactor: vi.fn(),
+    getHTMLElement: () => null,
+  });
   return {
     addSeries: () => series(),
     removeSeries: vi.fn(),
     priceScale: () => ({ applyOptions: vi.fn() }),
+    addPane: () => {
+      paneCount += 1;
+      return paneApi(paneCount - 1);
+    },
+    panes: () => Array.from({ length: paneCount }, (_, i) => paneApi(i)),
+    removePane: () => {
+      paneCount = Math.max(1, paneCount - 1);
+    },
   } as unknown as IChartApi as IChartApi & { addSeries: () => ISeriesApi<SeriesType> };
 }
 

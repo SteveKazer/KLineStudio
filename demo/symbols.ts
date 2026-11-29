@@ -26,6 +26,37 @@ export const CORE_SYMBOLS: readonly SymbolInfo[] = [
 /** Symbols returned by an aggregated East Money search in this session. */
 const remote = new Map<string, SymbolInfo>();
 
+/** Names learned from the live source are cached on disk: a restart used to
+ *  wipe them, so watchlists and panes showed bare codes like `600519`. */
+const REMOTE_KEY = "lwcd.symbols";
+
+function loadRemote(): void {
+  try {
+    const raw = localStorage.getItem(REMOTE_KEY);
+    if (!raw) return;
+    const list: unknown = JSON.parse(raw);
+    if (!Array.isArray(list)) return;
+    for (const entry of list) {
+      if (!entry || typeof entry !== "object") continue;
+      const info = entry as SymbolInfo;
+      if (typeof info.code !== "string" || typeof info.zh !== "string") continue;
+      remote.set(normalize(info.code), { ...info, code: normalize(info.code) });
+    }
+  } catch {
+    // No storage (tests) or a corrupt cache: names are re-learned on demand.
+  }
+}
+
+function saveRemote(): void {
+  try {
+    localStorage.setItem(REMOTE_KEY, JSON.stringify([...remote.values()].slice(-500)));
+  } catch {
+    // Cache only; never block the chart.
+  }
+}
+
+loadRemote();
+
 function normalize(code: string): string {
   const s = code.trim();
   const match = /^(\d+)\.(.+)$/.exec(s);
@@ -34,6 +65,7 @@ function normalize(code: string): string {
 
 export function rememberSymbols(list: readonly SymbolInfo[]): void {
   for (const s of list) remote.set(normalize(s.code), { ...s, code: normalize(s.code) });
+  saveRemote();
 }
 
 /** Test-only: the session cache is otherwise populated by the live source. */

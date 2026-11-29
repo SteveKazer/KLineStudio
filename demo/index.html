@@ -7,8 +7,10 @@
   <link rel="stylesheet" href="./demo.css" />
 </head>
 <body>
-  <div id="titlebar" hidden>
-    <span class="tb-brand"><span class="tb-mark">▤</span><span data-i18n="appTitle"></span></span>
+  <!-- data-tauri-drag-region: Tauri's WebView ignores -webkit-app-region, so
+       the frameless window needs this attribute to be draggable. -->
+  <div id="titlebar" hidden data-tauri-drag-region>
+    <span class="tb-brand" data-tauri-drag-region><span class="tb-mark">▤</span><span data-i18n="appTitle"></span></span>
     <div class="tb-actions">
       <button id="win-min" class="tb-btn" data-i18n-title="minimizeWindow">&#8211;</button>
       <button id="win-max" class="tb-btn" data-i18n-title="maximizeWindow">&#9723;</button>

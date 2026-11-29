@@ -1958,9 +1958,13 @@ function wireDesktop(): void {
   $("win-min").onclick = () => api.minimize();
   $("win-max").onclick = () => api.toggleMaximize();
   $("win-close").onclick = () => api.close();
-  $("titlebar").addEventListener("dblclick", (e) => {
-    if (!(e.target as HTMLElement).closest(".tb-btn")) api.toggleMaximize();
-  });
+  // Tauri already turns a double click on a drag region into maximize/restore;
+  // binding it here too would toggle twice and appear to do nothing.
+  if (api.platform !== "tauri") {
+    $("titlebar").addEventListener("dblclick", (e) => {
+      if (!(e.target as HTMLElement).closest(".tb-btn")) api.toggleMaximize();
+    });
+  }
   api.onMaximizeChange?.((maximized) => {
     $("win-max").textContent = maximized ? "❐" : "□";
     $("win-max").title = t(lang, maximized ? "restoreWindow" : "maximizeWindow");

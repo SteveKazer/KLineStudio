@@ -40,3 +40,6 @@ src-tauri/gen/schemas/
 
 # Port notes (local only)
 docs/port-opentrader/
+
+# Local installer builds downloaded from CI
+desktop-test/

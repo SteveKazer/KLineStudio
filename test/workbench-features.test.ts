@@ -34,12 +34,30 @@ describe("gap detection", () => {
     const data = [
       bar(1, 10, 12, 9, 11),
       bar(2, 13, 15, 12.5, 14), // gap up 12 -> 12.5
-      bar(3, 11, 11.5, 10, 10.5), // gap down 12.5 -> 11.5
+      bar(3, 12.2, 12.4, 12.05, 12.3), // gap down 12.4 -> 12.5, stays above 12
     ];
     const gaps = findGaps(data, 2);
     expect(gaps).toHaveLength(2);
     expect(gaps[0]).toMatchObject({ direction: "up", bottom: 12, top: 12.5 });
-    expect(gaps[1]).toMatchObject({ direction: "down", top: 12.5, bottom: 11.5 });
+    expect(gaps[1]).toMatchObject({ direction: "down", top: 12.5, bottom: 12.4 });
+  });
+
+  it("drops a gap once a later bar trades back over the whole band", () => {
+    const data = [
+      bar(1, 10, 12, 9, 11),
+      bar(2, 13, 15, 12.5, 14), // gap up 12 -> 12.5
+      bar(3, 12.2, 12.6, 11.8, 12.0), // low 11.8 closes it
+    ];
+    expect(findGaps(data, 3)).toHaveLength(0);
+  });
+
+  it("keeps a gap that was only touched but not closed", () => {
+    const data = [
+      bar(1, 10, 12, 9, 11),
+      bar(2, 13, 15, 12.5, 14), // gap up 12 -> 12.5
+      bar(3, 12.6, 12.9, 12.3, 12.5), // dips into the band, stops above 12
+    ];
+    expect(findGaps(data, 3)).toHaveLength(1);
   });
 
   it("returns only the requested number of most recent gaps", () => {

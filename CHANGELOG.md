@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+### Fixed (fork, round 4)
+
+- **A filled gap now disappears.** Gap detection used to draw every jump and
+  merely shorten its band, so gaps that price had already closed stayed on the
+  chart forever. A gap is now dropped as soon as a later bar trades back across
+  the whole band, the scan runs over the whole series (a fill outside the
+  visible window still counts) and is cached per data change. Each price tag is
+  printed level with its own band instead of being stacked away from it, so the
+  number always belongs to the box next to it.
+- **Oscillator legends no longer print two copies.** `clear()` only emptied the
+  wrapper legend; the `.pane-legend` blocks appended to each pane element
+  survived `removePane()`, so every period switch stacked another copy of the
+  previous period's numbers on top of the live one (which read as "defaults
+  overlapping real values"). The layer now owns and removes every legend node.
+- **Watchlist quotes refresh every 5 s** instead of every 60 s, and a refresh
+  repaints only the number cells, so the panel no longer rebuilds (or loses its
+  scroll position) on every poll.
+- **Watchlist panel**: groups fold from their header (caret + count), can be
+  reordered with a long press and drag (收藏 stays pinned first), and the
+  column scrolls with the wheel — `#watchlist` had no `min-height: 0`, so a
+  flex child grew past the sidebar instead of scrolling. Deleting a row's × is
+  always visible now.
+- **Sidebar peek stays open.** Leaving the 6 px strip is not "leaving the
+  panel" — the panel slides over it, which used to make it vanish the moment it
+  appeared. Hover intent is now tracked by pointer position with a 620 ms
+  grace period.
+- **Prompts open next to their button** (新建分组, 重命名分组, 多通道线数量)
+  instead of the middle of the screen, and their input no longer pops the
+  browser's saved-name dropdown (`autocomplete="off"`).
+- **Right-click on a drawing only offers 复制 / 删除.** 样式 moved to the
+  selection bar's pencil; picking it from the menu used to clear the selection
+  first, so the dialog opened on nothing.
+- **分组右键菜单 says 移入 分组名** instead of 移入「分组名」.
+
 ### Fixed (fork, round 3)
 
 - **Title bar shows the packaged app icon.** The `▤` glyph is replaced by

@@ -15,6 +15,8 @@ export type AskOptions = {
   /** Label overrides (already localised by the caller). */
   ok?: string;
   cancel?: string;
+  /** Client coordinates to open next to, instead of centring in the viewport. */
+  at?: { x: number; y: number };
 };
 
 type Resolver = (value: string | null) => void;
@@ -64,6 +66,22 @@ function open(opts: AskOptions, withInput: boolean): Promise<string | null> {
   byId("ask-cancel").textContent = opts.cancel ?? "";
   if (dialog.open) dialog.close();
   dialog.showModal();
+  // A prompt about a button belongs next to that button, not in the middle of
+  // the screen where the pointer has to travel to reach it.
+  if (opts.at) {
+    const rect = dialog.getBoundingClientRect();
+    const left = Math.max(8, Math.min(opts.at.x + 6, window.innerWidth - rect.width - 8));
+    const top = Math.max(8, Math.min(opts.at.y + 10, window.innerHeight - rect.height - 8));
+    dialog.style.position = "fixed";
+    dialog.style.margin = "0";
+    dialog.style.left = `${left}px`;
+    dialog.style.top = `${top}px`;
+  } else {
+    dialog.style.position = "";
+    dialog.style.margin = "";
+    dialog.style.left = "";
+    dialog.style.top = "";
+  }
   if (withInput) {
     requestAnimationFrame(() => {
       input.focus();

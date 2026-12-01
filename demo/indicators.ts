@@ -408,6 +408,11 @@ export class IndicatorLayer {
     items: LegendSeries[];
     refs: Array<{ el: HTMLElement; item: LegendSeries }>;
   }> = [];
+  /** Every legend element this layer put on the chart. Pane 0's lives inside the
+   *  wrapper, the oscillators' live inside their pane element - which the chart
+   *  keeps around, so clearing only the wrapper would leave a stale copy of the
+   *  previous period's numbers printed under the new one. */
+  private roots: HTMLElement[] = [];
   private readonly hasDom = typeof document !== "undefined";
 
   constructor(private readonly chart: IChartApi, private readonly mainLegend?: HTMLElement) {}
@@ -501,6 +506,7 @@ export class IndicatorLayer {
       refs.push({ el: value, item });
     }
     host.append(root);
+    this.roots.push(root);
     return refs;
   }
 
@@ -732,6 +738,13 @@ export class IndicatorLayer {
   }
 
   clear(): void {
+    // Legends first: the pane elements outlive removePane, so a leftover block
+    // would sit at the same top-left corner as the next period's legend.
+    if (this.hasDom) {
+      for (const root of this.roots) root.remove();
+      this.roots = [];
+      this.mainLegend?.replaceChildren();
+    }
     for (const series of this.series) {
       try {
         this.chart.removeSeries(series);
@@ -747,7 +760,6 @@ export class IndicatorLayer {
         // Pane already gone.
       }
     }
-    if (this.hasDom) this.mainLegend?.replaceChildren();
     this.blocks = [];
     this.times = [];
     this.volumes = [];

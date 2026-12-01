@@ -115,10 +115,12 @@ type Prefs = {
   /** Keep one set of drawings for every period of a symbol. */
   periodSync: boolean;
   sidebarCollapsed: boolean;
+  /** Watchlist groups the user folded away. */
+  collapsedGroups: string[];
 };
 
 function loadPrefs(): Prefs {
-  const fallback: Prefs = { keyboard: true, periodSync: false, sidebarCollapsed: false };
+  const fallback: Prefs = { keyboard: true, periodSync: false, sidebarCollapsed: false, collapsedGroups: [] };
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     if (!raw) return fallback;
@@ -127,6 +129,9 @@ function loadPrefs(): Prefs {
       keyboard: typeof parsed.keyboard === "boolean" ? parsed.keyboard : true,
       periodSync: parsed.periodSync === true,
       sidebarCollapsed: parsed.sidebarCollapsed === true,
+      collapsedGroups: Array.isArray(parsed.collapsedGroups)
+        ? parsed.collapsedGroups.filter((id): id is string => typeof id === "string")
+        : [],
     };
   } catch {
     return fallback;
@@ -156,6 +161,8 @@ let channelCount = 2;
 let showPriceLine = loadPriceLine();
 let sidebarCollapsed = prefs.sidebarCollapsed;
 let peekTimer = 0;
+/** Last press position, so prompts can open next to the button that asked. */
+const lastPointer = { x: 0, y: 0 };
 let searchOpen = false;
 
 let note = "";
@@ -348,10 +355,8 @@ function openContextMenu(x: number, y: number, pane: Pane): void {
   if (!ids.length) { hideContextMenu(); return; }
   contextMenu.replaceChildren();
   {
-    contextMenu.append(flyItem(t(lang, "styleOpen"), "", t(lang, "titleStyle"), () => {
-      hideContextMenu();
-      openStyleDialog(pane);
-    }));
+    // Style editing lives on the selection bar (the pencil); the context menu
+    // only carries the two actions that need the pointer's position.
     contextMenu.append(flyItem(t(lang, "copy"), "Ctrl + drag", t(lang, "copy"), () => {
       const data = pane.series.data();
       const step = data.length > 1 ? Number(data[data.length - 1].time) - Number(data[data.length - 2].time) : 86400;
@@ -500,6 +505,7 @@ function buildRail(): void {
         value: String(channelCount),
         ok: t(lang, "ok"),
         cancel: t(lang, "cancel"),
+        at: { ...lastPointer },
       });
       if (raw == null || raw === "") return;
       const n = Math.floor(Number(raw));
@@ -761,6 +767,19 @@ function ensureName(code: string): void {
 /** Today's quotes for the watchlist rows (price change + percent). */
 let quotes = new Map<string, Quote>();
 let quotesSeq = 0;
+/** Quote cells of the rows on screen, so a refresh only rewrites the numbers
+ *  instead of rebuilding the whole panel (and dropping its scroll position). */
+const quoteCells = new Map<string, HTMLElement>();
+
+function paintQuote(symbol: string, box: HTMLElement): void {
+  const quote = quotes.get(symbol);
+  box.className = `quote${!quote ? "" : quote.change > 0 ? " up" : quote.change < 0 ? " down" : ""}`;
+  box.replaceChildren();
+  if (!quote) return;
+  const sign = quote.change > 0 ? "+" : "";
+  box.append(el("b", "", `${sign}${quote.percent.toFixed(2)}%`), el("span", "amt", `${sign}${quote.change.toFixed(2)}`));
+  box.title = quoteText(quote);
+}
 
 /** One batched request for every symbol in the panel; failures keep the old
  *  numbers instead of blanking the rows. */
@@ -772,6 +791,10 @@ function refreshQuotes(): void {
   void fetchEastmoneyQuotes(codes).then((found) => {
     if (seq !== quotesSeq) return;
     quotes = found;
+    if (quoteCells.size) {
+      for (const [symbol, box] of quoteCells) paintQuote(symbol, box);
+      return;
+    }
     renderWatchlist();
   }).catch(() => {
     // Offline or throttled: names and codes still identify the row.
@@ -788,13 +811,9 @@ function makeWatchRow(group: WatchGroup, symbol: string): HTMLElement {
   row.title = t(lang, "openChart", { symbol });
   row.append(el("span", "code", displayCode(symbol)), el("span", "sname", symbolName(symbol, lang)));
   ensureName(symbol);
-  const quote = quotes.get(symbol);
-  const quoteBox = el("span", `quote${!quote ? "" : quote.change > 0 ? " up" : quote.change < 0 ? " down" : ""}`);
-  if (quote) {
-    const sign = quote.change > 0 ? "+" : "";
-    quoteBox.append(el("b", "", `${sign}${quote.percent.toFixed(2)}%`), el("span", "amt", `${sign}${quote.change.toFixed(2)}`));
-    quoteBox.title = quoteText(quote);
-  }
+  const quoteBox = el("span", "quote");
+  paintQuote(symbol, quoteBox);
+  quoteCells.set(symbol, quoteBox);
   row.append(quoteBox);
 
   const star = makeStarButton(symbol, "");
@@ -822,12 +841,101 @@ function makeWatchRow(group: WatchGroup, symbol: string): HTMLElement {
   return row;
 }
 
-/** One collapsible-looking group block: name plus add / rename / delete. */
+/** A long press on a group header lifts it; dropping reorders the panel. */
+let dragGroupId: string | null = null;
+/** Timestamp of the last drop, so the click that ends a drag does not fold. */
+let groupDragEndedAt = 0;
+
+function dragGroupTo(clientY: number): void {
+  if (!dragGroupId) return;
+  const root = $("watchlist");
+  const boxes = [...root.querySelectorAll<HTMLElement>(".watch-group")];
+  const source = boxes.find((b) => b.dataset.groupId === dragGroupId);
+  if (!source) return;
+  let before: HTMLElement | null = null;
+  for (const box of boxes) {
+    if (box === source) continue;
+    const rect = box.getBoundingClientRect();
+    if (clientY < rect.top + rect.height / 2) { before = box; break; }
+  }
+  if (before) {
+    if (before !== source.nextElementSibling) root.insertBefore(source, before);
+  } else if (root.lastElementChild !== source) {
+    root.append(source);
+  }
+}
+
+function commitGroupOrder(): void {
+  const root = $("watchlist");
+  const ids = [...root.querySelectorAll<HTMLElement>(".watch-group")].map((box) => box.dataset.groupId ?? "");
+  const order = (id: string): number => {
+    const index = ids.indexOf(id);
+    return index < 0 ? ids.length : index;
+  };
+  // 收藏 always sits on top, no matter where it was dropped.
+  watchlist.groups.sort((a, b) => order(a.id) - order(b.id));
+  const favIndex = watchlist.groups.findIndex((g) => g.id === INDEX_GROUP_ID);
+  if (favIndex > 0) watchlist.groups.unshift(...watchlist.groups.splice(favIndex, 1));
+  renderWatchlist();
+  scheduleSave();
+}
+
+/** One collapsible group block: name plus add / rename / delete. */
 function makeGroupBlock(group: WatchGroup): HTMLElement {
   const isFav = group.id === INDEX_GROUP_ID;
+  const folded = prefs.collapsedGroups.includes(group.id);
   const box = el("div", "watch-group");
+  box.dataset.groupId = group.id;
   const head = el("div", `watch-head${isFav ? " fav-head" : ""}`);
+  head.append(el("span", "caret", folded ? "▸" : "▾"));
   head.append(el("span", "gname", isFav ? `★ ${groupTitle(group)}` : groupTitle(group)));
+  if (folded && group.symbols.length) head.append(el("span", "gcount", String(group.symbols.length)));
+  head.title = t(lang, folded ? "expandGroup" : "collapseGroup");
+
+  // Click folds / unfolds, long press lifts the group for reordering.
+  head.onclick = (e) => {
+    if ((e.target as HTMLElement).closest(".gbtn")) return;
+    if (performance.now() - groupDragEndedAt < 250) return;
+    const next = new Set(prefs.collapsedGroups);
+    if (next.has(group.id)) next.delete(group.id); else next.add(group.id);
+    prefs.collapsedGroups = [...next];
+    savePrefs();
+    renderWatchlist();
+  };
+  head.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest(".gbtn")) return;
+    const startY = e.clientY;
+    let dragging = false;
+    const timer = window.setTimeout(() => {
+      dragging = true;
+      dragGroupId = group.id;
+      box.classList.add("group-dragging");
+      document.body.classList.add("group-drag-active");
+    }, 240);
+    const stop = () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+      if (!dragging) return;
+      box.classList.remove("group-dragging");
+      document.body.classList.remove("group-drag-active");
+      dragGroupId = null;
+      groupDragEndedAt = performance.now();
+      commitGroupOrder();
+    };
+    const move = (ev: PointerEvent) => {
+      if (!dragging) {
+        if (Math.abs(ev.clientY - startY) > 6) stop();
+        return;
+      }
+      ev.preventDefault();
+      dragGroupTo(ev.clientY);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+  });
 
   // The favorites group is filled by starring, so it gets no ＋ button.
   if (!isFav) {
@@ -860,6 +968,7 @@ function makeGroupBlock(group: WatchGroup): HTMLElement {
         value: group.name,
         ok: t(lang, "ok"),
         cancel: t(lang, "cancel"),
+        at: { ...lastPointer },
       });
       if (name == null || !name) return;
       renameGroup(watchlist, group.id, name);
@@ -880,15 +989,21 @@ function makeGroupBlock(group: WatchGroup): HTMLElement {
   }
 
   box.append(head);
-  if (!group.symbols.length) box.append(el("div", "watch-empty", t(lang, "groupEmpty")));
-  for (const symbol of group.symbols) box.append(makeWatchRow(group, symbol));
+  if (!folded) {
+    if (!group.symbols.length) box.append(el("div", "watch-empty", t(lang, "groupEmpty")));
+    for (const symbol of group.symbols) box.append(makeWatchRow(group, symbol));
+  }
   return box;
 }
 
 function renderWatchlist(): void {
   const root = $("watchlist");
+  // A quote refresh must not scroll the panel back to the top.
+  const top = root.scrollTop;
+  quoteCells.clear();
   root.replaceChildren();
   for (const group of watchlist.groups) root.append(makeGroupBlock(group));
+  root.scrollTop = top;
 }
 
 function categoryName(code: string): string {
@@ -1920,6 +2035,7 @@ function wireShell(): void {
       value: "",
       ok: t(lang, "ok"),
       cancel: t(lang, "cancel"),
+      at: { ...lastPointer },
     });
     if (name == null) return;
     addGroup(watchlist, name || t(lang, "newGroup"));
@@ -2004,7 +2120,8 @@ function wireShell(): void {
   const main = $("main");
   const sidebar = $("sidebar");
   const edge = $("sidebar-edge");
-  const peek = (on: boolean) => main.classList.toggle("side-peek", on);
+  const peekOn = (): boolean => main.classList.contains("side-peek");
+  const peek = (on: boolean): void => { main.classList.toggle("side-peek", on); };
   $("side-toggle").onclick = () => {
     sidebarCollapsed = !sidebarCollapsed;
     prefs.sidebarCollapsed = sidebarCollapsed;
@@ -2014,17 +2131,34 @@ function wireShell(): void {
     $("side-toggle").textContent = sidebarCollapsed ? "›" : "«";
     scheduleSave();
   };
-  const endPeek = () => {
+  // Hover intent: the edge strip opens the panel, and it only folds again once
+  // the pointer has actually left the panel for a moment. Leaving the 6px strip
+  // is not "leaving" - the panel slides over it, which used to make the panel
+  // vanish the instant it appeared.
+  const PEEK_HOLD = 620;
+  const PEEK_EDGE = 8;
+  const peekShow = (): void => {
     if (!sidebarCollapsed) return;
     clearTimeout(peekTimer);
-    peekTimer = window.setTimeout(() => peek(false), 180);
+    if (!peekOn()) peek(true);
   };
-  edge.addEventListener("pointerenter", () => { clearTimeout(peekTimer); peek(true); });
-  edge.addEventListener("pointerleave", endPeek);
-  sidebar.addEventListener("pointerenter", () => { if (sidebarCollapsed) { clearTimeout(peekTimer); peek(true); } });
-  sidebar.addEventListener("pointerleave", endPeek);
+  const peekHideSoon = (): void => {
+    if (!sidebarCollapsed || !peekOn()) return;
+    clearTimeout(peekTimer);
+    peekTimer = window.setTimeout(() => peek(false), PEEK_HOLD);
+  };
+  document.addEventListener("pointermove", (e) => {
+    if (!sidebarCollapsed) { clearTimeout(peekTimer); peek(false); return; }
+    const right = peekOn() ? sidebar.getBoundingClientRect().right : PEEK_EDGE;
+    if (e.clientX <= right) peekShow();
+    else peekHideSoon();
+  }, { passive: true });
+  edge.addEventListener("pointerenter", peekShow);
+  sidebar.addEventListener("pointerenter", peekShow);
 
   document.addEventListener("pointerdown", (e) => {
+    lastPointer.x = e.clientX;
+    lastPointer.y = e.clientY;
     const target = e.target as HTMLElement;
     if (!contextMenu.hidden && !contextMenu.contains(target)) hideContextMenu();
     if (flyout.hidden) return;
@@ -2173,12 +2307,12 @@ async function main(): Promise<void> {
     applyLanguage();
   }
   $("main").classList.toggle("side-collapsed", sidebarCollapsed);
-  // Watchlist quotes: once at start, then a slow refresh while the window is
-  // visible (the free endpoint is fine with one batched call per minute).
+  // Watchlist quotes: once at start, then a short poll while the window is
+  // visible. Only the numbers are repainted, so this stays cheap.
   refreshQuotes();
   window.setInterval(() => {
     if (!document.hidden) refreshQuotes();
-  }, 60_000);
+  }, 5_000);
   // Deep link (#settings / #settings-shortcuts) used by docs and screenshots.
   const hash = location.hash.replace(/^#/, "");
   if (hash.startsWith("settings")) openSettings?.(hash.split("-")[1] ?? "general");

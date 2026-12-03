@@ -154,11 +154,17 @@
           <p class="dialog-note" data-i18n="dataSourceTip"></p>
           <label class="data-row"><span data-i18n="dataProvider"></span><select id="data-provider">
             <option value="eastmoney" data-i18n="providerEastmoney"></option>
+            <option value="akshare" data-i18n="providerAkshare"></option>
             <option value="custom" data-i18n="providerCustom"></option>
           </select></label>
-          <label class="data-row"><span data-i18n="url"></span><input id="data-url" type="text" spellcheck="false" autocomplete="off" /></label>
+          <label class="data-row"><span id="data-url-label" data-i18n="dataSourceUrlTemplate"></span><input id="data-url" type="text" spellcheck="false" autocomplete="off" /></label>
+          <p class="dialog-note" id="data-akshare-hint" data-i18n="akshareHint" hidden></p>
           <p class="dialog-note" id="data-bridge-hint" hidden></p>
-          <div class="dialog-actions"><button id="data-apply" class="btn primary" type="button"></button></div>
+          <p id="data-test-status" class="dav-status" hidden></p>
+          <div class="dialog-actions">
+            <button id="data-test" class="btn" type="button" data-i18n="akshareTest"></button>
+            <button id="data-apply" class="btn primary" type="button"></button>
+          </div>
         </section>
 
         <section class="settings-pane" data-pane="webdav" hidden>

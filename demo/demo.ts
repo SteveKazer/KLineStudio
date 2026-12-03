@@ -22,8 +22,9 @@ import { groupName, placementText, sectionName, systemLang, t, toolName, type La
 import { GapOverlay } from "./gaps";
 import {
   loadCandlesWithSource, loadDataSource, loadQuotes, normalizeDataSource, resetEastmoneyCircuit, saveDataSource,
-  type DataSourceConfig,
+  type DataSourceConfig, type DataSourceProvider,
 } from "./provider";
+import { AKSHARE_DEFAULT_BASE, probeAkshare } from "./akshare";
 import { resolveEastmoneySymbol, searchEastmoney, type Quote } from "./eastmoney";
 import {
   INDICATOR_META, MAX_MA_LINES,
@@ -32,7 +33,7 @@ import {
 import { applyStyleToDrawings, effectiveStyle, isChannelKind, type StylePatch } from "./drawing-style";
 import { askConfirm, askText } from "./dialog";
 import { makeLabelFormatter } from "./labels";
-import { SupportResistanceLayer } from "./support-resistance";
+import { SupportResistanceLayer, swingLookback } from "./support-resistance";
 import { PriceTagLayer, hidesPriceAxisLabel } from "./price-tags";
 import { isDesktopShell } from "./net";
 import {
@@ -899,7 +900,9 @@ function paintQuote(symbol: string, box: HTMLElement): void {
 /** One batched request for every symbol in the panel; failures keep the old
  *  numbers instead of blanking the rows. */
 function refreshQuotes(): void {
-  if (dataSource.provider !== "eastmoney") return;
+  // AKShare serves candles only; the watchlist quotes still come from the
+  // built-in quote feed, so only a fully custom provider skips them.
+  if (dataSource.provider === "custom") return;
   const codes = [...new Set(watchlist.groups.flatMap((g) => g.symbols))];
   if (!codes.length) return;
   const seq = ++quotesSeq;
@@ -1164,12 +1167,12 @@ function renderSearchResults(): void {
       .map((code) => symbolInfo(code) ?? ({ code, zh: code, en: code, category: "stock" } as SymbolInfo));
   box.replaceChildren();
   box.append(el("div", "search-title", t(lang, query ? "searchResults" : "searchRecent")));
-  if (!local.length && !(query && dataSource.provider === "eastmoney")) {
+  if (!local.length && !(query && dataSource.provider !== "custom")) {
     box.append(el("div", "watch-empty", t(lang, query ? "searchEmpty" : "watchlistEmpty")));
   }
   for (const info of local) box.append(makeSearchRow(info));
 
-  if (query && dataSource.provider === "eastmoney") {
+  if (query && dataSource.provider !== "custom") {
     const loading = el("div", "watch-empty search-loading", t(lang, "searching"));
     box.append(loading);
     void searchEastmoney(query).then((found) => {
@@ -1213,7 +1216,7 @@ function wireSymbolSearch(): void {
       };
       const first = searchSymbols(q)[0];
       if (first) open(first.code);
-      else if (dataSource.provider === "eastmoney") {
+      else if (dataSource.provider !== "custom") {
         void resolveEastmoneySymbol(q).then((code) => {
           if (code) open(code); else flash(t(lang, "searchEmpty"));
         }).catch(() => flash(t(lang, "searchEmpty")));
@@ -1449,6 +1452,9 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
       writeCandleCache(cacheKey, candles);
       // East Money unreachable? Say so once instead of looking like magic.
       if (loaded.source === "tencent") flash(t(lang, "dataSourceTencent"));
+      else if (dataSource.provider === "akshare" && loaded.source !== "akshare") {
+        flash(t(lang, "dataSourceAkshare"));
+      }
       // Each symbol has its own price range; setData recomputes the axis scale.
       const from = Math.max(0, candles.length - 160);
       chart.timeScale().setVisibleLogicalRange({ from, to: candles.length + 12 });
@@ -1484,7 +1490,9 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   pane.applyIndicators = () => {
     indicatorLayer.update(pane.candles, pane.state.indicators, lang);
   };
-  pane.applySR = () => srLayer.update(pane.candles, pane.state.srCount, pane.state.srOn, lang);
+  pane.applySR = () => srLayer.update(
+    pane.candles, pane.state.srCount, pane.state.srOn, lang, swingLookback(pane.state.period),
+  );
   pane.snapshot = () => ({
     id: pane.id,
     symbol: pane.state.symbol,
@@ -1681,6 +1689,7 @@ function restoreSnapshot(snapshot: WorkspaceSnapshot, quiet = false): void {
     dataSource = normalizeDataSource({
       provider: snapshot.dataSource?.provider,
       apiTemplate: snapshot.dataSource?.apiTemplate ?? "",
+      akshareBase: snapshot.dataSource?.akshareBase ?? "",
     });
     saveDataSource(dataSource);
     savePriceLine(snapshot.priceLine === true);
@@ -1759,6 +1768,9 @@ function applyLanguage(): void {
   bridgeHint.hidden = !isDesktopShell();
   $("style-apply").textContent = t(lang, "saveSettings");
   $("data-apply").textContent = t(lang, "saveSettings");
+  // The data-source row is shared by three providers; its label and
+  // placeholder depend on the current language *and* the selection.
+  syncDataSourceFields();
   $("reset-workspace").textContent = t(lang, "resetWorkspace");
   $("workspace").dataset.empty = t(lang, "noPaneHint");
   $("side-toggle").textContent = sidebarCollapsed ? "›" : "«";
@@ -2122,21 +2134,69 @@ function wireIndicators(): void {
   };
 }
 
+/**
+ * One input row serves three providers: East Money needs nothing, the custom
+ * API needs a URL template, the AKShare bridge needs its local address. The
+ * label, placeholder and visibility of the hint / test button follow the
+ * selection, so the pane never shows a field that does not apply.
+ */
+function syncDataSourceFields(): void {
+  const select = $<HTMLSelectElement>("data-provider");
+  const input = $<HTMLInputElement>("data-url");
+  const label = $("data-url-label");
+  const provider = select.value;
+  const isAkshare = provider === "akshare";
+  const isCustom = provider === "custom";
+  label.dataset.i18n = isCustom ? "dataSourceUrlTemplate" : "akshareAddress";
+  label.textContent = t(lang, label.dataset.i18n);
+  $("data-akshare-hint").hidden = !isAkshare;
+  $<HTMLButtonElement>("data-test").hidden = !isAkshare;
+  input.disabled = !isAkshare && !isCustom;
+  input.placeholder = isAkshare ? AKSHARE_DEFAULT_BASE : isCustom ? t(lang, "dataSourcePlaceholder") : "";
+  input.value = isAkshare ? dataSource.akshareBase : isCustom ? dataSource.apiTemplate : "";
+  $("data-test-status").hidden = true;
+}
+
 function wireDataSource(): void {
   const input = $<HTMLInputElement>("data-url");
   const select = $<HTMLSelectElement>("data-provider");
+  const status = $("data-test-status");
   select.value = dataSource.provider;
+  syncDataSourceFields();
+  select.onchange = () => syncDataSourceFields();
+
+  $<HTMLButtonElement>("data-test").onclick = async () => {
+    const button = $<HTMLButtonElement>("data-test");
+    button.disabled = true;
+    status.hidden = false;
+    status.className = "dav-status";
+    status.textContent = t(lang, "akshareTesting");
+    const probe = await probeAkshare(input.value);
+    status.className = `dav-status ${probe.ok ? "ok" : "err"}`;
+    status.textContent = probe.ok
+      ? t(lang, "akshareOk", { engine: probe.engine ?? "akshare" })
+      : t(lang, "akshareFail", { msg: probe.message });
+    button.disabled = false;
+  };
+
   $("data-apply").onclick = () => {
-    dataSource = normalizeDataSource({ provider: select.value, apiTemplate: input.value.trim() });
+    const provider = select.value as DataSourceProvider;
+    const value = input.value.trim();
+    dataSource = normalizeDataSource({
+      provider,
+      apiTemplate: provider === "custom" ? value : dataSource.apiTemplate,
+      akshareBase: provider === "akshare" ? value : dataSource.akshareBase,
+    });
     saveDataSource(dataSource);
+    syncDataSourceFields();
     // Saving the settings is the user asking for a fresh attempt, so drop the
     // "East Money is down" memo instead of serving Tencent for another 5 minutes.
     resetEastmoneyCircuit();
     for (const p of panes) void p.applyData();
     renderSearchResults();
-    const msg = dataSource.provider === "eastmoney"
+    const msg = provider === "eastmoney"
       ? "dataSourceEastmoney"
-      : "dataSourceOK";
+      : provider === "akshare" ? "dataSourceAkshareOK" : "dataSourceOK";
     flash(t(lang, msg));
   };
 }
@@ -2165,8 +2225,8 @@ function wireShell(): void {
   for (const b of navItems) b.onclick = () => showSettingsPane(b.dataset.pane ?? "general");
 
   openSettings = (paneName = "general") => {
-    $<HTMLInputElement>("data-url").value = dataSource.apiTemplate;
     $<HTMLSelectElement>("data-provider").value = dataSource.provider;
+    syncDataSourceFields();
     $<HTMLSelectElement>("settings-language").value = lang;
     const saved = loadWebDavConfig();
     $<HTMLInputElement>("dav-url").value = saved.url;

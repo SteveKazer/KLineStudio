@@ -2,6 +2,9 @@
  * Data access point for the workbench. There is no synthetic demo series:
  *  - eastmoney (default): real A-share / Hong Kong / US / futures candles,
  *    1-minute and above, from the free public East Money quote API.
+ *  - akshare: the same kind of data through a local AKShare bridge
+ *    (`tools/akshare_bridge.py`); a Python library needs a process, so the
+ *    user runs the tiny HTTP wrapper and points the workbench at it.
  *  - custom: an HTTP template returns [{time,open,high,low,close}, ...] with
  *    `time` in Unix seconds; {symbol}, {period} and {adjust} are substituted.
  * The old "demo" provider is normalised to eastmoney for saved snapshots.
@@ -14,26 +17,28 @@
 import type { Candle, PeriodSpec, AdjustMode, RawCandle } from "./data";
 import { eastmoneySecid, fetchEastmoneyCandles, fetchEastmoneyQuotes, resolveEastmoneySymbol } from "./eastmoney";
 import { fetchTencentCandles, fetchTencentQuotes } from "./tencent";
+import { AKSHARE_DEFAULT_BASE, fetchAkshareCandles } from "./akshare";
 import { httpGet } from "./net";
 
-export type DataSourceProvider = "eastmoney" | "custom";
-export type DataSourceConfig = { provider: DataSourceProvider; apiTemplate: string };
+export type DataSourceProvider = "eastmoney" | "akshare" | "custom";
+export type DataSourceConfig = { provider: DataSourceProvider; apiTemplate: string; akshareBase: string };
 
 /** Which upstream actually answered; the status bar says so on a fallback. */
-export type CandleSource = "eastmoney" | "tencent" | "custom";
+export type CandleSource = "eastmoney" | "tencent" | "akshare" | "custom";
 
 const KEY = "lwcd.datasource";
-const PROVIDERS: DataSourceProvider[] = ["eastmoney", "custom"];
+const PROVIDERS: DataSourceProvider[] = ["eastmoney", "akshare", "custom"];
 
 export function normalizeDataSource(value: unknown): DataSourceConfig {
   const raw = (value && typeof value === "object" ? value : {}) as Partial<DataSourceConfig>;
   const apiTemplate = typeof raw.apiTemplate === "string" ? raw.apiTemplate : "";
+  const akshareBase = typeof raw.akshareBase === "string" ? raw.akshareBase : "";
   const provider = String(raw.provider ?? "") === "demo"
     ? "eastmoney"
     : PROVIDERS.includes(raw.provider as DataSourceProvider)
       ? raw.provider as DataSourceProvider
       : apiTemplate ? "custom" : "eastmoney";
-  return { provider, apiTemplate };
+  return { provider, apiTemplate, akshareBase: akshareBase || AKSHARE_DEFAULT_BASE };
 }
 
 export function loadDataSource(): DataSourceConfig {
@@ -123,13 +128,25 @@ export async function loadCandlesWithSource(
   adjust: AdjustMode,
   config: DataSourceConfig,
 ): Promise<{ candles: Candle[]; source: CandleSource }> {
-  const { provider, apiTemplate } = normalizeDataSource(config);
+  const { provider, apiTemplate, akshareBase } = normalizeDataSource(config);
   if (provider === "custom") {
     if (!apiTemplate) throw new Error("Custom data source has no URL template");
     return { candles: await loadCustom(apiTemplate, symbol, period, adjust), source: "custom" };
   }
 
   const failures: string[] = [];
+
+  // AKShare first when it is the chosen source. A bridge that is not running
+  // must not leave the pane empty, so the built-in chain still follows.
+  if (provider === "akshare") {
+    try {
+      const rows = await fetchAkshareCandles(akshareBase, symbol, period, adjust);
+      return { candles: rows.slice(-2000).map(asCandle), source: "akshare" };
+    } catch (err) {
+      failures.push(`akshare: ${message(err)}`);
+    }
+  }
+
   let secid = eastmoneySecid(symbol);
   if (!secid) {
     try {

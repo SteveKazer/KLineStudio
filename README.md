@@ -79,6 +79,38 @@ volume-based tools, shapes, text and notes). List: [docs/TOOLS.md](docs/TOOLS.md
 > Unix timestamp in seconds. Only `demo/provider.ts` need changing to plug in
 > another vendor.
 >
+> **AKShare as a data source:** AKShare (https://github.com/akfamily/akshare)
+> is a Python library, not an HTTP service, so a chart page cannot call it
+> directly. `tools/akshare_bridge.py` is a ~230-line wrapper (standard library
+> only) that exposes two endpoints — `GET /health` and
+> `GET /kline?symbol=&period=&adjust=&limit=` — and returns exactly the JSON
+> shape above. Run it on the machine that has Python:
+>
+> ```bash
+> pip install akshare
+> python tools/akshare_bridge.py          # http://127.0.0.1:8765
+> ```
+>
+> Then in **Settings → Data → Data source** pick `AKShare 本地服务`, keep or
+> change the bridge address, and press **Test connection**. Index codes use
+> `ak.index_zh_a_hist`, stocks use `ak.stock_zh_a_hist`, and any period AKShare
+> does not serve natively (2m, 4h, 3d, quarter…) is merged from the next
+> smaller native period. If the bridge is not running the loader falls back to
+> East Money / Tencent and the status bar says so, so the pane never goes
+> blank.
+>
+> **Support / resistance:** two separate ideas, because they answer different
+> questions. Levels are **swing points** — a bar whose low is under the lows of
+> the three bars on each side (three per side, the usual default) — clustered
+> by price, with the nearest cluster on each side of the last close becoming
+> 第一压力 / 第一支撑 (`demo/support-resistance.ts`). The window is 25 bars on
+> minute periods, 35 on hourly, 50 on daily and above. The grey **pivot** is
+> the classic floor pivot of the *previous completed* bar, `(H+L+C)/3` — using
+> a 20-bar range instead is what made our number disagree with the pocket
+> terminals by ~50 points. Numbers are plain text just outside their line, no
+> box and no border, and a label that would cover a stroke is skipped rather
+> than drawn on top of it.
+>
 > **Why the desktop build fetches from Rust:** neither East Money's `push2*`
 > hosts nor `qt.gtimg.cn` send `Access-Control-Allow-Origin`, so a webview
 > `fetch` is rejected before the body arrives (the old "Failed to fetch").

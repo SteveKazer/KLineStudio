@@ -43,3 +43,7 @@ docs/port-opentrader/
 
 # Local installer builds downloaded from CI
 desktop-test/
+
+# Python bytecode from tools/akshare_bridge.py
+__pycache__/
+*.pyc

@@ -151,9 +151,15 @@ describe("East Money watchlist quotes", () => {
 describe("data source settings", () => {
   it("defaults to East Money and maps the removed demo provider to it", () => {
     expect(normalizeDataSource({}).provider).toBe("eastmoney");
-    expect(normalizeDataSource({ apiTemplate: "https://api/x" })).toEqual({
+    expect(normalizeDataSource({ apiTemplate: "https://api/x" })).toMatchObject({
       provider: "custom", apiTemplate: "https://api/x",
     });
     expect(normalizeDataSource({ provider: "demo" }).provider).toBe("eastmoney");
+  });
+
+  it("keeps an AKShare bridge address and fills in the default port", () => {
+    expect(normalizeDataSource({ provider: "akshare" }).akshareBase).toBe("http://127.0.0.1:8765");
+    expect(normalizeDataSource({ provider: "akshare", akshareBase: "127.0.0.1:9000" }).akshareBase)
+      .toBe("127.0.0.1:9000");
   });
 });

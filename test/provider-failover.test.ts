@@ -30,7 +30,7 @@ const { eastmoneyAvailable, loadCandles, loadCandlesWithSource, loadQuotes, rese
   await import("../demo/provider");
 
 const row = { time: 1_700_000_000, open: 1, high: 2, low: 0.5, close: 1.5 };
-const config = { provider: "eastmoney" as const, apiTemplate: "" };
+const config = { provider: "eastmoney" as const, apiTemplate: "", akshareBase: "" };
 
 beforeEach(() => {
   resetEastmoneyCircuit();
@@ -84,7 +84,7 @@ describe("Candle failover", () => {
     }));
     vi.stubGlobal("fetch", fetchSpy);
     const result = await loadCandlesWithSource("1.600519", periodFromId("1d"), "none", {
-      provider: "custom", apiTemplate: "https://example.test/candles?symbol={symbol}",
+      provider: "custom", apiTemplate: "https://example.test/candles?symbol={symbol}", akshareBase: "",
     });
     expect(result.source).toBe("custom");
     expect(String((fetchSpy.mock.calls[0] as unknown as [string])[0])).toContain("symbol=1.600519");

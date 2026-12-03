@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### Fixed (fork, round 7)
+
+- **The support/resistance lines no longer sit on top of each other.** The levels
+  were derived from the high, low and close of the *last* bar, so on the SSE
+  index a 24-point session produced seven lines inside 24 points. The window now
+  starts at the last 20 bars and grows to 60 / 120 / 250 until its range reaches
+  0.4% of the price, which separates R1, the pivot and S1 by 30–100 px on a
+  1,000 px pane (a 1-minute chart settles on a whole session, a daily chart on a
+  month).
+- **Gap ranges are anchored at the band's top-left corner** instead of centred on
+  the left edge, so the numbers no longer cover the candles that lead into the
+  gap — East Money's placement.
+
+### Changed (fork, round 7)
+
+- Only the first resistance, the pivot and the first support are drawn (the
+  "levels per side" control is gone): the extra levels added lines nobody read
+  and made the pane busy. Labels read 第一压力 / 第一支撑 in Chinese and sit just
+  above their line, like a pocket metal terminal.
+- 4 new unit tests for the window (20-bar read, growth to 120, whole-series
+  fallback, empty input); 352 in total.
+
 ### Fixed (fork, round 6)
 
 - **The desktop build actually loads quotes.** Neither East Money's `push2*`

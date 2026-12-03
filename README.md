@@ -31,8 +31,10 @@ volume-based tools, shapes, text and notes). List: [docs/TOOLS.md](docs/TOOLS.md
 > with East Money style period buttons (1m/2m/3m/5m/10m/15m/20m/30m, 1h–4h,
 > 1d–5d, 1w–3w, 1mo/2mo/quarter/half/year), a custom period input, multiple
 > symbol panes, inverted K-line view, 1–3 open (still unfilled) gap bands with their
-> price range written beside them (no box, no border), pivot-based
-> support/resistance (轴心点 plus R1–R3 / S1–S3), 14 independently configurable indicators (MA/BOLL/
+> price range written at the band's top-left corner (no box, no border, clear of the
+> candles), pivot-based support/resistance (轴心点 plus the first resistance and
+> support, computed over a window that widens until the levels are far enough
+> apart), 14 independently configurable indicators (MA/BOLL/
 > EXPMA/SAR on the main chart; VOL/MACD/KDJ/RSI/BIAS/CCI/DMI/OBV/WR/PSY in
 > separate bottom bands) with up to 8 individually periodised MA lines, forward
 > and backward price adjustment with hover explanations, a single 收藏 list of
@@ -46,8 +48,8 @@ volume-based tools, shapes, text and notes). List: [docs/TOOLS.md](docs/TOOLS.md
 > the selection bar's pencil (colour, line style picked from stroke samples, width); channel
 > tools additionally expose fill, background colour, transparency and channel
 > count. Drawings are kept per symbol; sub-chart indicators never overlap the
-> candles. Three resistance and three support levels plus the pivot are shown by default,
-> each label sitting on its own line at the left edge (plain text, top-to-bottom
+> candles. The pivot plus the first resistance and support are shown, each number
+> sitting just above its own line at the left edge (plain text, top-to-bottom
 > order) so the price scale stays clear; horizontal lines print their price the
 > same way instead of covering the right-hand scale.
 > Import/export, language and the keyboard-shortcut switch sit in the top bar;

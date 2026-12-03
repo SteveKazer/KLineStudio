@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+### Changed (fork, round 5)
+
+- **Gap bands match East Money.** No border, no badge: the price range is plain
+  text written to the left of the band, and the band is exactly as tall as the
+  gap (a 0.1 gap used to be inflated to 5 px).
+- **Support / resistance uses pivot points.** P = (H+L+C)/3 from the last bar
+  and the classic R1–R3 / S1–S3 levels, so the order is always
+  R3 > R2 > R1 > P > S1 > S2 > S3. Labels are plain text centred on their own
+  line and laid out strictly top to bottom, which removes the "压力 R2 above
+  压力 R3" mix-up the swing clustering produced. No boxes, no borders.
+- **Horizontal lines print their price on the line, at the left.** A new
+  `priceAxisLabels` option on `DrawingManager` lets the host suppress the scale
+  label; the workbench then draws the number as text on the line, so the right
+  price scale is never covered.
+- **Quote requests retry and fall back.** A reset connection ("Failed to fetch")
+  is retried, then tried on the mirror hosts, and the last good candles for the
+  symbol / period are kept in local storage so a failure shows the previous
+  chart with a note instead of an empty pane.
+- **Settings.** Close is an X in the top-right corner; the data-source row is
+  readable in both themes; WebDAV has a 测试链接 button that reports success,
+  authentication, CORS or an HTTP error next to the buttons.
+- **Appearance.** 浅色 / 深色 / 跟随系统 repaints the chrome and every chart
+  (background, grid, axes, crosshair); hover tooltips can be switched off.
+- **Line style picker** shows a same-sized stroke sample right-aligned next to
+  each name instead of a text-only dropdown.
+- **Tool hints are fully localised** (幽灵线 / 路径 / 折线 showed English
+  "clicks (min 2), double-click…" in the Chinese UI), and `t()` no longer eats
+  placeholders it has no value for.
+
 ### Fixed (fork, round 4)
 
 - **A filled gap now disappears.** Gap detection used to draw every jump and

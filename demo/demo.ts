@@ -1372,7 +1372,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     adjust: ADJUST_MODES.includes(initial?.adjust as AdjustMode) ? initial!.adjust as AdjustMode : "none",
     indicators: normalizeIndicators(initial?.indicators ?? defaultIndicators()),
     srOn: initial?.srOn ?? $<HTMLInputElement>("sr-on").checked,
-    srCount: Math.max(1, Math.min(3, initial?.srCount ?? 3)),
+    srCount: 1,
   };
   const drawingsBySymbol = new Map<string, unknown[]>();
   if (initial?.drawings?.length) drawingsBySymbol.set(drawingKey(state.symbol, state.period), initial.drawings);
@@ -1637,7 +1637,7 @@ function currentSettings(): WorkbenchSettings {
     gapsOn: $<HTMLInputElement>("gaps-on").checked,
     gapCount: Math.max(1, Math.min(3, Number($<HTMLInputElement>("gap-count").value) || 3)),
     srOn: $<HTMLInputElement>("sr-on").checked,
-    srCount: Math.max(1, Math.min(3, Number($<HTMLInputElement>("sr-count").value) || 3)),
+    srCount: 1,
     sidebarCollapsed,
   };
 }
@@ -1653,7 +1653,6 @@ function applySettings(settings: WorkbenchSettings | undefined): void {
   $<HTMLInputElement>("gaps-on").checked = settings.gapsOn !== false;
   $<HTMLInputElement>("gap-count").value = String(Math.max(1, Math.min(3, settings.gapCount || 3)));
   $<HTMLInputElement>("sr-on").checked = settings.srOn !== false;
-  $<HTMLInputElement>("sr-count").value = String(Math.max(1, Math.min(3, settings.srCount || 3)));
 }
 
 function buildSnapshot(): WorkspaceSnapshot {
@@ -2270,15 +2269,14 @@ function wireShell(): void {
   gapCountInput.onchange = applyGaps;
 
   const srToggle = $<HTMLInputElement>("sr-on");
-  const srCountInput = $<HTMLInputElement>("sr-count");
   const applySR = () => {
-    const count = Math.max(1, Math.min(3, Number(srCountInput.value) || 3));
-    srCountInput.value = String(count);
-    for (const p of panes) { p.state.srOn = srToggle.checked; p.state.srCount = count; p.applySR(); }
+    // One level per side: the pivot plus the first resistance / support, the
+    // way a precious-metal terminal draws it. Two extra levels only crowded
+    // the pane with lines nobody reads.
+    for (const p of panes) { p.state.srOn = srToggle.checked; p.state.srCount = 1; p.applySR(); }
     scheduleSave();
   };
   srToggle.onchange = applySR;
-  srCountInput.onchange = applySR;
 
   const invertBtn = $("invert");
   invertBtn.onclick = () => {

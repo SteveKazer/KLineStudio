@@ -296,9 +296,9 @@ const DICT: Record<Lang, Record<string, string>> = {
     supportResistance: "支撑压力",
     srOn: "显示支撑压力位",
     srCount: "每侧条数",
-    srHint: "按最后一根K线的最高、最低、收盘价计算轴心点（P）与 R1–R3 / S1–S3；红色为压力，绿色为支撑，灰色为轴心点。",
-    resistance: "压力 R{n}",
-    support: "支撑 S{n}",
+    srHint: "按最近一段区间（默认 20 根K线，振幅不足时自动加长到 60 / 120 / 250 根）的最高、最低、收盘价计算轴心点与第一压力、第一支撑；红色为压力，绿色为支撑，灰色为轴心点。区间取得太短时几条线会挤成一条，所以这里不会只看最后一根K线。",
+    resistance: "第{n}压力",
+    support: "第{n}支撑",
 
     adjust: "复权",
     adjustNone: "不复权",
@@ -616,7 +616,7 @@ const DICT: Record<Lang, Record<string, string>> = {
     supportResistance: "Support / resistance",
     srOn: "Show support/resistance",
     srCount: "Per side",
-    srHint: "Pivot (P) plus R1-R3 / S1-S3 from the last bar high, low and close. Red = resistance, green = support, grey = pivot.",
+    srHint: "Pivot plus the first resistance and support, from the high, low and close of the last 20 bars (widened to 60 / 120 / 250 when that range is too small to separate the lines). Red = resistance, green = support, grey = pivot.",
     resistance: "Resistance R{n}",
     support: "Support S{n}",
 

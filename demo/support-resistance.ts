@@ -1,12 +1,16 @@
 /**
  * Pivot-point support/resistance, the way a precious-metal terminal draws it:
- * one pivot (轴心点) from the last bar, three levels above and three below.
+ * one pivot (轴心点) with a resistance above and a support below.
  *
- * The previous version clustered swing highs/lows, which produced levels with
- * no fixed relationship to each other: R2 could end up above R3 and the labels
- * had to be nudged around, so the numbers stopped matching their lines. The
- * classic floor-pivot formulas always satisfy R3 > R2 > R1 > P > S1 > S2 > S3,
- * so a label can sit exactly on its own line.
+ * The window matters more than the formula. Taking the high, low and close of
+ * the *last* bar gives a range no wider than a single session, so on a 3,600
+ * index every level landed inside 24 points and the seven lines were drawn on
+ * top of each other. The window therefore starts at the last 20 bars and grows
+ * to 60 / 120 / 250 until its range is at least 0.4% of the price — the
+ * smallest span that keeps R1, P and S1 legibly apart on a 1,000 px pane.
+ *
+ * The classic floor-pivot formulas always satisfy R3 > R2 > R1 > P > S1 > S2 >
+ * S3, so a label can sit exactly on its own line.
  */
 import { LineStyle, type IChartApi, type ISeriesApi, type IPriceLine } from "lightweight-charts";
 import type { Candle } from "./data";
@@ -16,17 +20,61 @@ import { formatValue } from "./legend";
 export type SRKind = "resistance" | "support" | "pivot";
 export type SRLevel = { price: number; kind: SRKind; label: string; n: number };
 
+/** Bars considered, smallest first. A window is kept once it is wide enough. */
+const PIVOT_WINDOWS = [20, 60, 120, 250];
+/** 0.4% of the price: below that R1/P/S1 collapse into one line. */
+const MIN_RANGE_RATIO = 0.004;
+
+export type PivotBasis = { high: number; low: number; close: number; bars: number };
+
 /**
- * Floor pivots from the last completed bar: P = (H+L+C)/3, then the three
- * levels on each side. `perSide` keeps only R1..Rn / S1..Sn.
+ * High, low and close of the window the levels are derived from: the last 20
+ * bars, widened step by step until the range is big enough to be useful.
+ */
+export function pivotBasis(candles: Candle[]): PivotBasis | null {
+  const total = candles.length;
+  if (!total) return null;
+  const close = Number(candles[total - 1].close);
+  if (!Number.isFinite(close)) return null;
+  const minRange = Math.abs(close) * MIN_RANGE_RATIO;
+
+  let basis: PivotBasis | null = null;
+  for (const span of PIVOT_WINDOWS) {
+    const from = Math.max(0, total - span);
+    let high = -Infinity;
+    let low = Infinity;
+    for (let i = from; i < total; i++) {
+      const h = Number(candles[i].high);
+      const l = Number(candles[i].low);
+      if (Number.isFinite(h)) high = Math.max(high, h);
+      if (Number.isFinite(l)) low = Math.min(low, l);
+    }
+    if (!Number.isFinite(high) || !Number.isFinite(low)) return null;
+    basis = { high, low, close, bars: total - from };
+    // Wide enough, or already looking at the whole series.
+    if (high - low >= minRange || from === 0) break;
+  }
+  return basis;
+}
+
+const CN_ORDINALS = ["一", "二", "三"];
+
+function levelLabel(kind: SRKind, n: number, lang: Lang): string {
+  if (kind === "pivot") return t(lang, "pivotPoint");
+  const key = kind === "resistance" ? "resistance" : "support";
+  return lang === "zh"
+    ? t(lang, key, { n: CN_ORDINALS[n - 1] ?? String(n) })
+    : t(lang, key, { n: String(n) });
+}
+
+/**
+ * Floor pivots: P = (H+L+C)/3, then the levels on each side. `perSide` keeps
+ * only R1..Rn / S1..Sn.
  */
 export function computeSupportResistance(candles: Candle[], perSide: number, lang: Lang): SRLevel[] {
-  if (candles.length < 2) return [];
-  const last = candles[candles.length - 1];
-  const high = Number(last.high);
-  const low = Number(last.low);
-  const close = Number(last.close);
-  if (![high, low, close].every(Number.isFinite)) return [];
+  const basis = pivotBasis(candles);
+  if (!basis) return [];
+  const { high, low, close } = basis;
 
   const p = (high + low + close) / 3;
   const range = high - low;
@@ -46,15 +94,13 @@ export function computeSupportResistance(candles: Candle[], perSide: number, lan
   for (const level of raw) {
     if (level.kind !== "pivot" && level.n > limit) continue;
     if (!Number.isFinite(level.price)) continue;
-    // A dead-flat bar collapses every level onto P; keep one label per price.
+    // A dead-flat window collapses every level onto P; keep one label per price.
     if (out.some((seen) => Math.abs(seen.price - level.price) <= tolerance)) continue;
     out.push({
       price: level.price,
       kind: level.kind,
       n: level.n,
-      label: level.kind === "pivot"
-        ? t(lang, "pivotPoint")
-        : t(lang, level.kind === "resistance" ? "resistance" : "support", { n: level.n }),
+      label: levelLabel(level.kind, level.n, lang),
     });
   }
   // Top of the pane first, so the labels can be laid out without reordering.
@@ -67,8 +113,8 @@ const PIVOT_COLOR = "#9aa0a6";
 
 /**
  * The levels are price lines (dashed red / green, solid grey for the pivot).
- * Their numbers are plain text sitting ON the line at the left edge — no box,
- * no border, and nothing over the price scale on the right.
+ * Their numbers are plain text sitting just above the line at the left edge —
+ * no box, no border, and nothing over the price scale on the right.
  */
 export class SupportResistanceLayer {
   private lines: IPriceLine[] = [];
@@ -110,9 +156,10 @@ export class SupportResistanceLayer {
   }
 
   /**
-   * One tag per level, vertically centred on its own line. The levels are
-   * processed top to bottom and the cursor only ever moves down, so a label
-   * can never jump above the line that sits above it (the R2 / R3 mix-up).
+   * One tag per level, sitting on top of its own line (bottom edge on the
+   * line, like the pocket terminal). Levels are processed top to bottom and
+   * the cursor only ever moves down, so a label can never jump above the line
+   * that sits above it (the R2 / R3 mix-up).
    */
   private draw(): void {
     if (!this.levels.length) {
@@ -122,12 +169,14 @@ export class SupportResistanceLayer {
     const height = this.layer.clientHeight;
     if (!height) return;
     const TAG = 14;
-    let cursor = 2;
+    let cursor = 0;
     const fragment = document.createDocumentFragment();
     for (const level of this.levels) {
       const y = this.series.priceToCoordinate(level.price);
       if (y == null || y < 0 || y > height) continue;
-      const top = Math.max(Math.round(y - TAG / 2), cursor);
+      // Bottom edge on the line: the number reads as a caption, not as a band
+      // that hides the candles underneath.
+      const top = Math.max(Math.round(y) - TAG + 1, cursor);
       if (top > height - TAG) continue;
       cursor = top + TAG;
       const tag = document.createElement("div");

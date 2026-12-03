@@ -30,6 +30,7 @@ import { applyStyleToDrawings, effectiveStyle, isChannelKind, type StylePatch } 
 import { askConfirm, askText } from "./dialog";
 import { makeLabelFormatter } from "./labels";
 import { SupportResistanceLayer } from "./support-resistance";
+import { PriceTagLayer, hidesPriceAxisLabel } from "./price-tags";
 import {
   INDEX_GROUP_ID, addGroup, addToGroup, defaultWatchlist, isFavorite,
   loadWatchlist, normalizeWatchlist, removeFromGroup, removeGroup, renameGroup,
@@ -75,6 +76,7 @@ type Pane = {
   gapOverlay: GapOverlay;
   indicatorLayer: IndicatorLayer;
   srLayer: SupportResistanceLayer;
+  priceTags: PriceTagLayer;
   state: PaneState;
   drawingsBySymbol: Map<string, unknown[]>;
   candles: Candle[];
@@ -1235,6 +1237,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   const chartEl = el("div", "chart");
   const gapLayer = el("div", "gap-layer");
   const srLayerEl = el("div", "sr-layer");
+  const priceTagEl = el("div", "pt-layer");
   const legendEl = el("div", "chart-legend");
   // No `hidden`: the legend hides itself while empty (`:empty { display: none }`)
   // and the indicator layer fills it as soon as an overlay is switched on.
@@ -1243,7 +1246,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   const editor = el("textarea", "editor");
   editor.hidden = true;
   editor.spellcheck = false;
-  chartWrap.append(chartEl, gapLayer, srLayerEl, legendEl, selbar, editor);
+  chartWrap.append(chartEl, gapLayer, srLayerEl, priceTagEl, legendEl, selbar, editor);
   root.append(header, chartWrap);
   $("workspace").append(root);
 
@@ -1297,12 +1300,16 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     // not leave the selection toolbar (with its delete button) hanging around.
     mouseHitTolerance: 2,
     selectAfterPlacement: false,
+    // Horizontal lines print their price on the line at the left; leaving the
+    // library's axis label on would cover the right price scale.
+    priceAxisLabels: (d) => !hidesPriceAxisLabel(d),
   });
   dm.setStayInDrawingMode(keep);
   dm.setFormatLabel(makeLabelFormatter(lang));
   const gapOverlay = new GapOverlay(gapLayer, chart, series);
   const indicatorLayer = new IndicatorLayer(chart, legendEl);
   const srLayer = new SupportResistanceLayer(srLayerEl, chart, series);
+  const priceTags = new PriceTagLayer(priceTagEl, chart, series, dm);
   // Hovering any pane prints that bar's values on every legend: the candles
   // carry the overlays, each oscillator legend sits in its own pane.
   chart.subscribeCrosshairMove((param) => {
@@ -1311,7 +1318,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
 
   const pane = {
     id: initial?.id ?? `pane-${Date.now().toString(36)}-${panes.length}`,
-    root, chartWrap, chart, series, dm, gapOverlay, indicatorLayer, srLayer, state, drawingsBySymbol, candles: [] as Candle[],
+    root, chartWrap, chart, series, dm, gapOverlay, indicatorLayer, srLayer, priceTags, state, drawingsBySymbol, candles: [] as Candle[],
     symbolSelect, periodSelect, customWrap, customNum, customUnit, applyBtn, chartNameEl, chartStar, legendEl, selbar, editor,
   } as unknown as Pane;
 
@@ -1471,6 +1478,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
 function destroyPane(pane: Pane): void {
   pane.gapOverlay.destroy();
   pane.srLayer.destroy();
+  pane.priceTags.destroy();
   pane.indicatorLayer.destroy();
   pane.dm.destroy();
   pane.chart.remove();

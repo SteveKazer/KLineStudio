@@ -163,6 +163,9 @@ export class GapOverlay {
       let tagY = bandTop - 13;
       // Band at the very top of the pane: put the numbers underneath it.
       if (tagY < 1) tagY = bandTop + bandHeight + 1;
+      // Gap starting near the right edge: slide the numbers left so the range
+      // stays readable instead of being clipped away.
+      if (tagX + w > width - 1) tagX = Math.max(2, width - w - 2);
       // Two gaps can stack up; nudge the newer tag up (then down) so each
       // number stays next to its own band.
       for (let guard = 0; guard < 4; guard++) {

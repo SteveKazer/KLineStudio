@@ -62,6 +62,10 @@ export type DrawingManagerOptions = {
   keyboard?: boolean;
   /** Label text hook: called for every label with its default text and raw numbers; return the text to draw (undefined / null = the default, "" = empty). */
   formatLabel?: LabelFormatter;
+  /** Keep a drawing's price labels off the right scale. Return false to hide
+   *  them for that drawing (the host then prints the price itself, e.g. as text
+   *  on the line at the left edge). Default: every drawing as configured. */
+  priceAxisLabels?: (drawing: Drawing) => boolean;
   /** Place the first two points of a tool with two or more fixed points by
    *  press, drag and release (TV). A movement under 3 px is a click, so
    *  click-click still works. Default false (click placement only). */
@@ -507,6 +511,7 @@ export class DrawingManager {
       const pts = screenPoints(c, d, pane);
       if (!pts) continue;
       const l = drawingAxisLabels(d, pts, c);
+      if (this.opts.priceAxisLabels?.(d) === false) l.price.length = 0;
       for (const p of l.price) {
         const y = c.priceToY(p.price);
         if (y != null) price.push(axisView(y, fmt.format(p.price), p.back, p.color));

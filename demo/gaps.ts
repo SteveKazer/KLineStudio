@@ -142,7 +142,6 @@ export class GapOverlay {
       // 5 px band that no longer matches its own numbers.
       const bandTop = Math.min(y1, y2);
       const bandHeight = Math.max(1, Math.abs(y2 - y1));
-      const mid = bandTop + bandHeight / 2;
       const left = Math.min(x1, x2);
       const right = width - 2;
       if (right - left < 6) continue;
@@ -155,28 +154,23 @@ export class GapOverlay {
       band.setAttribute("fill", fill);
       svg.append(band);
 
-      // East Money writes the range as plain numbers: no frame, no badge, and
-      // to the LEFT of the band so it never sits on top of the candles.
+      // East Money writes the numbers at the band's top-left corner, just
+      // outside it. Anchoring there instead of vertically centred on the left
+      // edge keeps the tag off the candles that lead into the gap.
       const text = `${price(gap.bottom)}-${price(gap.top)}`;
       const w = labelWidth(text);
-      let tagX = left - w - 6;
-      let tagY = mid - 6;
-      let above = false;
-      if (tagX < 2) {
-        // No room on the left (band starts at the viewport edge): sit just
-        // above the band instead of covering the price action.
-        tagX = left + 3;
-        tagY = bandTop - 13;
-        above = true;
-      }
-      if (tagY < 2) tagY = bandTop + 2;
-      // Two gaps can share a height; slide right (never up) so a number always
-      // keeps pointing at its own band.
-      for (let guard = 0; guard < 6; guard++) {
+      let tagX = left + 2;
+      let tagY = bandTop - 13;
+      // Band at the very top of the pane: put the numbers underneath it.
+      if (tagY < 1) tagY = bandTop + bandHeight + 1;
+      // Two gaps can stack up; nudge the newer tag up (then down) so each
+      // number stays next to its own band.
+      for (let guard = 0; guard < 4; guard++) {
         const clash = used.find(([lx, ly, rx, ry]) =>
           tagX < rx + 4 && tagX + w > lx - 4 && tagY + 12 > ly && tagY < ry);
         if (!clash) break;
-        tagX = Math.min(width - w - 2, clash[2] + 6);
+        const up = clash[1] - 14;
+        tagY = up >= 1 ? up : clash[3] + 2;
       }
       if (tagX < 2 || tagX + w > width - 1) continue;
       used.push([tagX, tagY, tagX + w, tagY + 12]);
@@ -188,7 +182,6 @@ export class GapOverlay {
       label.setAttribute("font-family", "inherit");
       label.setAttribute("x", String(tagX));
       label.setAttribute("y", String(tagY + 9.5));
-      if (above) label.setAttribute("opacity", "0.9");
       svg.append(label);
       drawn++;
     }

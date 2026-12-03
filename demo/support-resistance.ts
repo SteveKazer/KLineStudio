@@ -193,9 +193,9 @@ export function computeSupportResistance(
   // Tolerance follows the instrument, not just the price: 0.6% of a 3,600
   // index is 22 points, which on a 15-minute chart (whole range ~20 points)
   // would merge every turn into one level. The window's own range caps it.
-  const window = candles.slice(-lookback);
-  const highs = window.map((c) => Number(c.high)).filter(Number.isFinite);
-  const lows = window.map((c) => Number(c.low)).filter(Number.isFinite);
+  const recent = candles.slice(-lookback);
+  const highs = recent.map((c) => Number(c.high)).filter(Number.isFinite);
+  const lows = recent.map((c) => Number(c.low)).filter(Number.isFinite);
   const span = highs.length && lows.length ? Math.max(...highs) - Math.min(...lows) : NaN;
   const tolerance = Math.max(
     Math.abs(ref) * 0.001,

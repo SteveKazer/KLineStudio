@@ -1,7 +1,9 @@
 /**
  * Free public quotes from East Money (东方财富), the same source used by
- * open-source clients such as akshare. No API key, browser-friendly:
- * clist / kline answer with CORS, the suggestion endpoint is read via JSONP.
+ * open-source clients such as akshare. No API key. The quote endpoints send
+ * no CORS headers, so the request is made by `net.ts` (Rust bridge in the
+ * desktop shell, `fetch` in a browser tab); the suggestion endpoint is read
+ * via JSONP, which is not subject to the same restriction.
  *
  * The built-in catalogue is the three A-share indices; aggregated search can
  * still resolve any East Money symbol (A shares, HK, US, futures). The
@@ -10,6 +12,7 @@
  * All network functions take an injectable transport for unit tests.
  */
 import type { AdjustMode, PeriodSpec, RawCandle } from "./data";
+import { httpGet } from "./net";
 import type { SymbolCategory, SymbolInfo } from "./symbols";
 
 const SUGGEST_API = "https://searchapi.eastmoney.com/api/suggest/get";
@@ -85,6 +88,11 @@ export function categoryForCode(code: string): SymbolCategory {
 }
 
 type FetchLike = (url: string) => Promise<{ ok: boolean; status: number; statusText: string; json(): Promise<unknown> }>;
+
+/** The API checks the referer; the desktop bridge sends it from Rust. */
+const REFERER = "https://quote.eastmoney.com/";
+
+const defaultTransport: FetchLike = (url) => httpGet(url, REFERER);
 
 const KLT_MIN = [1, 5, 15, 30] as const;
 
@@ -174,7 +182,7 @@ export async function fetchEastmoneyCandles(
   symbol: string,
   period: PeriodSpec,
   adjust: AdjustMode,
-  fetcher: FetchLike = fetch as FetchLike,
+  fetcher: FetchLike = defaultTransport,
 ): Promise<RawCandle[]> {
   const secid = eastmoneySecid(symbol);
   if (!secid) throw new Error(`${symbol} needs a market-prefixed code, e.g. 116.00700 or 105.AAPL`);
@@ -216,7 +224,7 @@ const QUOTE_API = "https://push2.eastmoney.com/api/qt/ulist.np/get";
  *  a failed request simply leaves the rows without numbers. */
 export async function fetchEastmoneyQuotes(
   codes: readonly string[],
-  fetcher: FetchLike = fetch as FetchLike,
+  fetcher: FetchLike = defaultTransport,
 ): Promise<Map<string, Quote>> {
   const out = new Map<string, Quote>();
   const secids: Array<[string, string]> = [];

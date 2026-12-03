@@ -242,6 +242,49 @@ function adjustName(mode: AdjustMode): string {
   return t(lang, `adjust${mode.charAt(0).toUpperCase()}${mode.slice(1)}`);
 }
 
+/* ── Last good candles ───────────────────────────────────────────────────────
+ * The free quote API drops connections now and then. Keeping the last answer
+ * per symbol / period means a failed request shows the previous chart (with a
+ * note in the status bar) instead of an empty pane or a raw "Failed to fetch". */
+
+const CANDLE_CACHE_KEY = "lwcd.candles";
+const CANDLE_CACHE_BARS = 400;
+
+function candleCacheKey(symbol: string, period: PeriodSpec, adjust: AdjustMode): string {
+  return `${symbol}|${period.id}|${adjust}`;
+}
+
+function readCandleCache(): Record<string, Candle[]> {
+  try {
+    const raw = localStorage.getItem(CANDLE_CACHE_KEY);
+    const parsed = raw ? JSON.parse(raw) as unknown : null;
+    return parsed && typeof parsed === "object" ? parsed as Record<string, Candle[]> : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeCandleCache(key: string, candles: Candle[]): void {
+  try {
+    const all = readCandleCache();
+    all[key] = candles.slice(-CANDLE_CACHE_BARS);
+    const keys = Object.keys(all);
+    for (const stale of keys.slice(0, Math.max(0, keys.length - 8))) delete all[stale];
+    localStorage.setItem(CANDLE_CACHE_KEY, JSON.stringify(all));
+  } catch {
+    // Quota or private mode: the cache is a nicety, never a requirement.
+  }
+}
+
+/** A raw browser network failure is not something a user can act on. */
+function friendlyDataError(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  if (err instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(message)) {
+    return t(lang, "networkError");
+  }
+  return message;
+}
+
 function refreshAdjustHint(): void {
   const select = $<HTMLSelectElement>("adjust-select");
   select.value = activePane?.state.adjust ?? "none";
@@ -1328,11 +1371,13 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     // A reload changes the coordinates under the toolbar; drop the selection
     // so it can only come back from a deliberate click on a line.
     if (dm.selection().length) dm.select([]);
+    const cacheKey = candleCacheKey(pane.state.symbol, pane.state.period, pane.state.adjust);
     try {
       const candles = await loadCandles(pane.state.symbol, pane.state.period, pane.state.adjust, dataSource);
       if (seq !== loadSeq) return;
       pane.candles = candles;
       series.setData(candles);
+      writeCandleCache(cacheKey, candles);
       // Each symbol has its own price range; setData recomputes the axis scale.
       const from = Math.max(0, candles.length - 160);
       chart.timeScale().setVisibleLogicalRange({ from, to: candles.length + 12 });
@@ -1341,7 +1386,23 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
       pane.applySR();
       scheduleSave();
     } catch (err) {
-      flash(t(lang, "dataSourceFailed", { msg: (err as Error).message }));
+      if (seq !== loadSeq) return;
+      // Offline / throttled: keep what is already drawn, or fall back to the
+      // last answer for this symbol so the pane is never blank.
+      const message = friendlyDataError(err);
+      const cached = readCandleCache()[cacheKey];
+      if (!pane.candles.length && cached?.length) {
+        pane.candles = cached;
+        series.setData(cached);
+        const from = Math.max(0, cached.length - 160);
+        chart.timeScale().setVisibleLogicalRange({ from, to: cached.length + 12 });
+        pane.applyGaps();
+        pane.applyIndicators();
+        pane.applySR();
+        flash(t(lang, "dataSourceCached", { msg: message }));
+        return;
+      }
+      flash(t(lang, "dataSourceFailed", { msg: message }));
     }
   };
   pane.applyInvert = () => {

@@ -12,9 +12,39 @@
 import type { AdjustMode, PeriodSpec, RawCandle } from "./data";
 import type { SymbolCategory, SymbolInfo } from "./symbols";
 
-const KLINE_API = "https://push2his.eastmoney.com/api/qt/stock/kline/get";
 const SUGGEST_API = "https://searchapi.eastmoney.com/api/suggest/get";
 const SUGGEST_TOKEN = "D43BF722C8E33BDC906FB84D85E326E8";
+
+/**
+ * The quote API is served by several hosts. A single host occasionally resets
+ * the connection ("Failed to fetch" in the browser), so a request walks this
+ * list instead of giving up on the first network error.
+ */
+const KLINE_HOSTS = [
+  "https://push2his.eastmoney.com",
+  "https://push2.eastmoney.com",
+  "https://33.push2his.eastmoney.com",
+];
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** GET + JSON with two quick retries: a dropped connection is usually a
+ *  transient reset, not a dead endpoint. HTTP errors are not retried. */
+async function requestJson(url: string, fetcher: FetchLike, attempts = 3): Promise<unknown> {
+  let lastError: unknown = null;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const res = await fetcher(url);
+      if (!res.ok) throw Object.assign(new Error(`${res.status} ${res.statusText}`), { httpStatus: res.status });
+      return await res.json();
+    } catch (err) {
+      lastError = err;
+      if ((err as { httpStatus?: number }).httpStatus) break;
+      if (i < attempts - 1) await sleep(300 * (i + 1));
+    }
+  }
+  throw lastError;
+}
 
 /** Canonical symbols are East Money quote ids (`market.code`). */
 export function isEastmoneySymbol(code: string): boolean {
@@ -154,10 +184,21 @@ export async function fetchEastmoneyCandles(
   const fqt = (market === "1" || market === "0")
     ? (adjust === "forward" ? 1 : adjust === "backward" ? 2 : 0)
     : 0;
-  const url = `${KLINE_API}?secid=${secid}&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58&klt=${klt}&fqt=${fqt}&beg=0&end=20500101&lmt=10000`;
-  const res = await fetcher(url);
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-  const payload: unknown = await res.json();
+  const query = `?secid=${secid}&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58&klt=${klt}&fqt=${fqt}&beg=0&end=20500101&lmt=10000`;
+  // Try the canonical host first, then the mirrors: one reset host must not
+  // empty the chart for the whole session.
+  let payload: unknown = null;
+  let failure: unknown = null;
+  for (const host of KLINE_HOSTS) {
+    try {
+      payload = await requestJson(`${host}/api/qt/stock/kline/get${query}`, fetcher);
+      failure = null;
+      break;
+    } catch (err) {
+      failure = err;
+    }
+  }
+  if (failure) throw failure;
   const data = (payload as { data?: { klines?: unknown } }).data;
   const rows = parseKlines(data?.klines);
   if (!rows.length) throw new Error(`No East Money candles for ${symbol}`);
@@ -186,9 +227,7 @@ export async function fetchEastmoneyQuotes(
   if (!secids.length) return out;
   const url = `${QUOTE_API}?secids=${secids.map(([, id]) => id).join(",")}`
     + "&fields=f2,f3,f4,f12,f13&fltt=2&invt=2&ut=fa5fd1943c7b386f172d6893dbfba10b";
-  const res = await fetcher(url);
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-  const payload: unknown = await res.json();
+  const payload = await requestJson(url, fetcher, 2);
   const diff = (payload as { data?: { diff?: unknown } }).data?.diff;
   const rows = Array.isArray(diff) ? diff : Object.values(diff ?? {});
   for (const row of rows) {

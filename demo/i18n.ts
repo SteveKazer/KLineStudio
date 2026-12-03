@@ -127,6 +127,26 @@ const DICT: Record<Lang, Record<string, string>> = {
     settingsData: "数据源",
     settingsWebdav: "WebDAV",
     settingsAbout: "关于",
+    settingsAppearance: "外观",
+    appearanceTip: "浅色 / 深色作用于整个界面：图表、菜单、弹窗和画线标签一起变。跟随系统会随操作系统的外观自动切换。",
+    themeSystem: "跟随系统",
+    themeLight: "浅色",
+    themeDark: "深色",
+    tooltipsEnable: "显示鼠标悬浮提示",
+    tooltipsHint: "关闭后，鼠标停在工具按钮或菜单上不再弹出说明气泡。",
+    webdavTest: "测试链接",
+    webdavTesting: "正在测试连接…",
+    webdavTestOk: "连接成功（HTTP {status}），地址和账号都可用。",
+    webdavTestAuth: "认证失败（HTTP {status}），请检查用户名和密码。",
+    webdavTestCors: "连接被拦截：服务器没有允许浏览器跨域（CORS），或地址无法访问。",
+    webdavTestHttp: "服务器返回 HTTP {status}，请检查地址与文件路径。",
+    webdavTestNetwork: "无法连接服务器，请检查网络或地址。",
+    networkError: "网络连接被中断，请稍后重试",
+    dataSourceCached: "数据接口暂时不可用（{msg}），已显示上次缓存的数据。",
+    pivotPoint: "轴心点",
+    placementMulti: "多次点击（至少 2 次），双击或点击最后一点结束",
+    placementDrag: "按住拖动后松开",
+    placementClickText: "{n} 次点击并输入文字",
     noPaneHint: "所有窗格已关闭。点击左侧自选品种打开默认图表。",
     shortcutEnable: "启用画线快捷键",
     shortcutHint: "关闭后 Esc / Delete / Backspace 不再作用于画线，鼠标操作不受影响，也不需要刷新页面。",
@@ -274,7 +294,7 @@ const DICT: Record<Lang, Record<string, string>> = {
     supportResistance: "支撑压力",
     srOn: "显示支撑压力位",
     srCount: "每侧条数",
-    srHint: "按近期高低点自动聚类，红色虚线为压力位，绿色虚线为支撑位。",
+    srHint: "按最后一根K线的最高、最低、收盘价计算轴心点（P）与 R1–R3 / S1–S3；红色为压力，绿色为支撑，灰色为轴心点。",
     resistance: "压力 R{n}",
     support: "支撑 S{n}",
 
@@ -425,6 +445,26 @@ const DICT: Record<Lang, Record<string, string>> = {
     settingsData: "Data source",
     settingsWebdav: "WebDAV",
     settingsAbout: "About",
+    settingsAppearance: "Appearance",
+    appearanceTip: "Light / dark applies to the whole workbench: chart, menus, dialogs and drawing labels. Follow system switches with the operating system.",
+    themeSystem: "System",
+    themeLight: "Light",
+    themeDark: "Dark",
+    tooltipsEnable: "Show hover tooltips",
+    tooltipsHint: "When off, hovering a tool button or menu item no longer pops up a description.",
+    webdavTest: "Test link",
+    webdavTesting: "Testing the connection…",
+    webdavTestOk: "Connected (HTTP {status}); the URL and credentials work.",
+    webdavTestAuth: "Authentication failed (HTTP {status}); check the user name and password.",
+    webdavTestCors: "Blocked: the server does not allow browser CORS, or the URL is unreachable.",
+    webdavTestHttp: "The server answered HTTP {status}; check the URL and the file path.",
+    webdavTestNetwork: "Cannot reach the server; check the network or the URL.",
+    networkError: "the connection was interrupted, please retry",
+    dataSourceCached: "Data API unavailable ({msg}); showing the last cached candles.",
+    pivotPoint: "Pivot",
+    placementMulti: "clicks (min 2), double-click or click the last point to finish",
+    placementDrag: "press, drag, release",
+    placementClickText: "{n} clicks + text",
     noPaneHint: "All panes are closed. Click a symbol in the watchlist to open a default chart.",
     shortcutEnable: "Drawing keyboard shortcuts",
     shortcutHint: "When off, Esc / Delete / Backspace no longer touch drawings. Mouse actions keep working and no reload is needed.",
@@ -572,7 +612,7 @@ const DICT: Record<Lang, Record<string, string>> = {
     supportResistance: "Support / resistance",
     srOn: "Show support/resistance",
     srCount: "Per side",
-    srHint: "Clustered from recent highs and lows. Red dashed = resistance, green dashed = support.",
+    srHint: "Pivot (P) plus R1-R3 / S1-S3 from the last bar high, low and close. Red = resistance, green = support, grey = pivot.",
     resistance: "Resistance R{n}",
     support: "Support S{n}",
 
@@ -656,7 +696,10 @@ export function systemLang(): Lang {
 
 export function t(lang: Lang, key: string, vars: Record<string, string | number> = {}): string {
   const raw = DICT[lang][key] ?? DICT.en[key] ?? key;
-  return raw.replace(/\{(\w+)\}/g, (_, name: string) => String(vars[name] ?? ""));
+  // Unknown placeholders stay as written: prose that mentions {symbol} must not
+  // turn into "支持 、、 占位符" just because no value was passed.
+  return raw.replace(/\{(\w+)\}/g, (match: string, name: string) =>
+    name in vars ? String(vars[name]) : match);
 }
 
 export function groupName(lang: Lang, title: string): string {
@@ -674,7 +717,14 @@ export function toolName(lang: Lang, title: string): string {
 }
 
 export function placementText(lang: Lang, placement: string): string {
-  const n = Number.parseInt(placement, 10);
-  if (!Number.isFinite(n)) return placement;
+  const text = placement.trim();
+  // The multi-point tools spell their gesture out in English; without this
+  // the Chinese UI showed "幽灵线 · clicks (min 2), double-click ...".
+  if (/double-click/i.test(text)) return t(lang, "placementMulti");
+  if (/press,\s*drag,\s*release/i.test(text)) return t(lang, "placementDrag");
+  const withText = /^(\d+)\s*clicks?\s*\+\s*text$/i.exec(text);
+  if (withText) return t(lang, "placementClickText", { n: Number(withText[1]) });
+  const n = Number.parseInt(text, 10);
+  if (!Number.isFinite(n)) return text;
   return t(lang, n === 1 ? "placementClick" : "placementClicks", { n });
 }

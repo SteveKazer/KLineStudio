@@ -9,7 +9,7 @@
  * `window.dm` / `window.chart` / `window.series` always point at the active
  * pane; `window.lwcd` is the library module.
  */
-import { CandlestickSeries, createChart, CrosshairMode, type IChartApi, type ISeriesApi } from "lightweight-charts";
+import { CandlestickSeries, createChart, CrosshairMode, type ChartOptions, type DeepPartial, type IChartApi, type ISeriesApi } from "lightweight-charts";
 import * as lwcd from "../src";
 import { DrawingManager, isAnchorable, VERSION, type Drawing, type DrawingKind, type DrawingStyle, type MagnetMode, type NewDrawing } from "../src";
 import { ICONS } from "./icons";
@@ -42,7 +42,7 @@ import {
 } from "./symbols";
 import {
   clearLocalWorkspace, downloadSnapshot, loadLocalWorkspace, loadWebDavConfig, parseSnapshot,
-  saveLocalWorkspace, saveWebDavConfig, webDavGet, webDavPut,
+  saveLocalWorkspace, saveWebDavConfig, webDavGet, webDavPut, webDavTest,
   type PaneSnapshot, type WorkbenchSettings, type WorkspaceSnapshot,
 } from "./storage";
 
@@ -111,6 +111,8 @@ for (const g of TOOL_GROUPS) {
 
 const PREFS_KEY = "lwcd.prefs";
 
+type ThemeMode = "system" | "light" | "dark";
+
 type Prefs = {
   /** Drawing keyboard shortcuts (Escape / Delete / Backspace). */
   keyboard: boolean;
@@ -119,10 +121,17 @@ type Prefs = {
   sidebarCollapsed: boolean;
   /** Watchlist groups the user folded away. */
   collapsedGroups: string[];
+  /** 浅色 / 深色 / 跟随系统. */
+  theme: ThemeMode;
+  /** Hover tooltips on the rail / toolbar. */
+  tooltips: boolean;
 };
 
 function loadPrefs(): Prefs {
-  const fallback: Prefs = { keyboard: true, periodSync: false, sidebarCollapsed: false, collapsedGroups: [] };
+  const fallback: Prefs = {
+    keyboard: true, periodSync: false, sidebarCollapsed: false,
+    collapsedGroups: [], theme: "system", tooltips: true,
+  };
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     if (!raw) return fallback;
@@ -134,6 +143,8 @@ function loadPrefs(): Prefs {
       collapsedGroups: Array.isArray(parsed.collapsedGroups)
         ? parsed.collapsedGroups.filter((id): id is string => typeof id === "string")
         : [],
+      theme: parsed.theme === "light" || parsed.theme === "dark" ? parsed.theme : "system",
+      tooltips: parsed.tooltips !== false,
     };
   } catch {
     return fallback;
@@ -293,7 +304,8 @@ function refreshAdjustHint(): void {
 }
 
 function showTooltip(target: HTMLElement, text: string): void {
-  if (!text) return;
+  // 外观 → 关闭悬浮提示: no popup at all, not an empty one.
+  if (!text || !prefs.tooltips) return;
   tooltip.innerHTML = text;
   tooltip.hidden = false;
   const r = target.getBoundingClientRect();
@@ -304,6 +316,60 @@ function showTooltip(target: HTMLElement, text: string): void {
 }
 
 function hideTooltip(): void { tooltip.hidden = true; }
+
+/* ── Appearance: 浅色 / 深色 / 跟随系统 ──────────────────────────────────── */
+
+function cssVar(name: string, fallback: string): string {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return value || fallback;
+}
+
+/** Chart canvas colours come from the same CSS variables as the chrome, so a
+ *  theme switch repaints the axes, grid and crosshair too. */
+function chartTheme(): DeepPartial<ChartOptions> {
+  const grid = cssVar("--chart-grid", "#1f1f1f");
+  const border = cssVar("--chart-border", "#2e2e2e");
+  return {
+    layout: {
+      background: { color: cssVar("--chart-bg", "#0f0f0f") },
+      textColor: cssVar("--chart-text", "#dbdbdb"),
+      fontFamily: getComputedStyle(document.body).fontFamily,
+      attributionLogo: false,
+    },
+    grid: { vertLines: { color: grid }, horzLines: { color: grid } },
+    rightPriceScale: { borderColor: border },
+    timeScale: { borderColor: border },
+    crosshair: {
+      mode: CrosshairMode.Normal,
+      vertLine: { color: cssVar("--crosshair", "#9598a1"), labelBackgroundColor: cssVar("--crosshair-label", "#363a45") },
+      horzLine: { color: cssVar("--crosshair", "#9598a1"), labelBackgroundColor: cssVar("--crosshair-label", "#363a45") },
+    },
+  };
+}
+
+function resolvedTheme(): "light" | "dark" {
+  if (prefs.theme === "light" || prefs.theme === "dark") return prefs.theme;
+  return window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
+}
+
+/** Paint the whole workbench: chrome (CSS variables via data-theme) and every
+ *  chart already on screen. */
+function applyTheme(): void {
+  document.documentElement.dataset.theme = resolvedTheme();
+  const theme = chartTheme();
+  const border = cssVar("--chart-border", "#2e2e2e");
+  for (const pane of panes) {
+    pane.chart.applyOptions({
+      layout: theme.layout,
+      grid: theme.grid,
+      crosshair: theme.crosshair,
+      rightPriceScale: { ...theme.rightPriceScale, invertScale: pane.state.invert, borderColor: border },
+      timeScale: { ...theme.timeScale, borderColor: border },
+    });
+    pane.applyGaps();
+    pane.priceTags.refresh();
+  }
+}
 
 function closeFlyout(): void {
   flyout.hidden = true;
@@ -1324,11 +1390,9 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
 
   const chart = createChart(chartEl, {
     autoSize: true,
-    layout: { background: { color: "#0f0f0f" }, textColor: "#dbdbdb", fontFamily: getComputedStyle(document.body).fontFamily, attributionLogo: false },
-    grid: { vertLines: { color: "#1f1f1f" }, horzLines: { color: "#1f1f1f" } },
-    rightPriceScale: { borderColor: "#2e2e2e", invertScale: state.invert },
-    timeScale: { borderColor: "#2e2e2e", rightOffset: 12 },
-    crosshair: { mode: CrosshairMode.Normal, vertLine: { color: "#9598a1", labelBackgroundColor: "#363a45" }, horzLine: { color: "#9598a1", labelBackgroundColor: "#363a45" } },
+    ...chartTheme(),
+    rightPriceScale: { ...chartTheme().rightPriceScale, invertScale: state.invert },
+    timeScale: { ...chartTheme().timeScale, rightOffset: 12 },
   });
   const series = chart.addSeries(CandlestickSeries, {
     upColor: "#f23645", downColor: "#089981", borderVisible: false,
@@ -1677,6 +1741,7 @@ function applyLanguage(): void {
   $("import").innerHTML = ICONS.upload;
   $("new-pane").textContent = t(lang, "newPane");
   $("indicator-btn").textContent = t(lang, "indicators");
+  $("dav-test").textContent = t(lang, "webdavTest");
   $("dav-upload").textContent = t(lang, "save");
   $("dav-download").textContent = t(lang, "load");
   $("ind-apply").textContent = t(lang, "saveSettings");
@@ -1685,7 +1750,6 @@ function applyLanguage(): void {
   $("style-cancel").textContent = t(lang, "cancel");
   $("style-apply").textContent = t(lang, "saveSettings");
   $("data-apply").textContent = t(lang, "saveSettings");
-  $("settings-close").textContent = t(lang, "settingsClose");
   $("reset-workspace").textContent = t(lang, "resetWorkspace");
   $("workspace").dataset.empty = t(lang, "noPaneHint");
   $("side-toggle").textContent = sidebarCollapsed ? "›" : "«";
@@ -2065,12 +2129,38 @@ function wireShell(): void {
     $<HTMLInputElement>("dav-user").value = saved.user;
     $<HTMLInputElement>("dav-password").value = saved.password;
     refreshShortcutPanel();
+    syncAppearanceControls();
     showSettingsPane(paneName);
     if (!settingsDialog.open) settingsDialog.showModal();
   };
 
+  const syncAppearanceControls = (): void => {
+    for (const b of settingsDialog.querySelectorAll<HTMLButtonElement>("#theme-picker .theme-opt")) {
+      b.classList.toggle("on", (b.dataset.themeValue ?? "system") === prefs.theme);
+    }
+    $<HTMLInputElement>("tooltips-enabled").checked = prefs.tooltips;
+  };
+
   $("settings-btn").onclick = () => openSettings?.("general");
   $("settings-close").onclick = () => settingsDialog.close();
+
+  for (const b of settingsDialog.querySelectorAll<HTMLButtonElement>("#theme-picker .theme-opt")) {
+    b.onclick = () => {
+      const value = b.dataset.themeValue;
+      prefs.theme = value === "light" || value === "dark" ? value : "system";
+      savePrefs();
+      applyTheme();
+      syncAppearanceControls();
+      scheduleSave();
+    };
+  }
+
+  $<HTMLInputElement>("tooltips-enabled").onchange = (e) => {
+    prefs.tooltips = (e.target as HTMLInputElement).checked;
+    if (!prefs.tooltips) hideTooltip();
+    savePrefs();
+    scheduleSave();
+  };
 
   // The keyboard switch is live: no reload, no lost drawings.
   $<HTMLInputElement>("shortcut-enabled").onchange = (e) => {
@@ -2275,6 +2365,42 @@ function wireWebDav(): void {
   const password = $<HTMLInputElement>("dav-password");
   const config = () => ({ url: url.value.trim(), path: path.value.trim(), user: user.value, password: password.value });
 
+  /** The test result stays next to the buttons, and is repeated in the status
+   *  bar so it is visible even when the dialog is tall. */
+  const report = (ok: boolean, text: string): void => {
+    const box = $("dav-status");
+    box.textContent = text;
+    box.className = `dav-status ${ok ? "ok" : "err"}`;
+    box.hidden = false;
+    flash(text);
+  };
+
+  $("dav-test").onclick = async () => {
+    const cfg = config();
+    if (!cfg.url) { report(false, t(lang, "webdavMissing")); return; }
+    saveWebDavConfig(cfg);
+    const box = $("dav-status");
+    box.hidden = false;
+    box.className = "dav-status";
+    box.textContent = t(lang, "webdavTesting");
+    try {
+      const res = await webDavTest(cfg);
+      if (res.ok) {
+        report(true, t(lang, "webdavTestOk", { status: String(res.status ?? 207) }));
+      } else if (res.reason === "auth") {
+        report(false, t(lang, "webdavTestAuth", { status: String(res.status ?? 401) }));
+      } else if (res.reason === "cors") {
+        report(false, t(lang, "webdavTestCors"));
+      } else if (res.reason === "http") {
+        report(false, t(lang, "webdavTestHttp", { status: String(res.status ?? 0) }));
+      } else {
+        report(false, t(lang, "webdavTestNetwork"));
+      }
+    } catch (err) {
+      report(false, t(lang, "webdavFailed", { msg: (err as Error).message }));
+    }
+  };
+
   $("dav-upload").onclick = async () => {
     const cfg = config();
     saveWebDavConfig(cfg);
@@ -2357,6 +2483,12 @@ function wireDesktop(): void {
 async function main(): Promise<void> {
   const savedLang = localStorage.getItem("lwcd.lang");
   if (savedLang === "zh" || savedLang === "en") lang = savedLang;
+  // Paint the chrome before the first pane is created: createChart reads the
+  // chart colours from the same variables.
+  applyTheme();
+  window.matchMedia?.("(prefers-color-scheme: light)").addEventListener("change", () => {
+    if (prefs.theme === "system") applyTheme();
+  });
   watchlist = loadWatchlist();
   wireDesktop();
   wireShell();

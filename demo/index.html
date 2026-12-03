@@ -107,12 +107,14 @@
     <div class="settings-shell">
       <nav class="settings-nav">
         <button type="button" class="nav-item active" data-pane="general" data-i18n="settingsGeneral"></button>
+        <button type="button" class="nav-item" data-pane="appearance" data-i18n="settingsAppearance"></button>
         <button type="button" class="nav-item" data-pane="shortcuts" data-i18n="settingsShortcuts"></button>
         <button type="button" class="nav-item" data-pane="data" data-i18n="settingsData"></button>
         <button type="button" class="nav-item" data-pane="webdav" data-i18n="settingsWebdav"></button>
         <button type="button" class="nav-item" data-pane="about" data-i18n="settingsAbout"></button>
       </nav>
       <div class="settings-body">
+        <button id="settings-close" class="settings-x" type="button" data-i18n-title="settingsClose" aria-label="Close">&#10005;</button>
         <section class="settings-pane" data-pane="general">
           <h3 data-i18n="settingsGeneral"></h3>
           <label class="setting-row"><span data-i18n="language"></span><select id="settings-language">
@@ -124,6 +126,18 @@
             <button id="reset-workspace" class="btn small" type="button" data-i18n="resetWorkspace"></button>
           </div>
           <p class="dialog-note" data-i18n="resetWorkspaceHint"></p>
+        </section>
+
+        <section class="settings-pane" data-pane="appearance" hidden>
+          <h3 data-i18n="settingsAppearance"></h3>
+          <p class="dialog-note" data-i18n="appearanceTip"></p>
+          <div class="theme-picker" id="theme-picker">
+            <button type="button" class="theme-opt" data-theme-value="system"><span data-i18n="themeSystem"></span></button>
+            <button type="button" class="theme-opt" data-theme-value="light"><span data-i18n="themeLight"></span></button>
+            <button type="button" class="theme-opt" data-theme-value="dark"><span data-i18n="themeDark"></span></button>
+          </div>
+          <label class="setting-check"><input type="checkbox" id="tooltips-enabled" /><span data-i18n="tooltipsEnable"></span></label>
+          <p class="dialog-note" data-i18n="tooltipsHint"></p>
         </section>
 
         <section class="settings-pane" data-pane="shortcuts" hidden>
@@ -154,7 +168,9 @@
           <label class="data-row"><span data-i18n="path"></span><input id="dav-path" type="text" placeholder="kline/workbench.json" autocomplete="off" /></label>
           <label class="data-row"><span data-i18n="username"></span><input id="dav-user" type="text" autocomplete="username" /></label>
           <label class="data-row"><span data-i18n="password"></span><input id="dav-password" type="password" autocomplete="current-password" /></label>
+          <p id="dav-status" class="dav-status" hidden></p>
           <div class="dialog-actions">
+            <button id="dav-test" class="btn" type="button"></button>
             <button id="dav-upload" class="btn" type="button"></button>
             <button id="dav-download" class="btn" type="button"></button>
           </div>
@@ -164,8 +180,6 @@
           <h3 data-i18n="settingsAbout"></h3>
           <div class="setting-links"><a id="github" target="_blank" rel="noopener" data-i18n-title="titleGithub">GitHub</a><a id="contact" target="_blank" rel="noopener" data-i18n-title="titleContact"><span data-i18n="contact"></span></a><span id="version" class="badge"></span></div>
         </section>
-
-        <div class="dialog-actions"><button id="settings-close" class="btn" type="button"></button></div>
       </div>
     </div>
   </dialog>

@@ -99,6 +99,50 @@ export async function webDavGet(config: WebDavConfig): Promise<WorkspaceSnapshot
   return parseSnapshot(data);
 }
 
+export type WebDavTestResult = {
+  /** The server answered and accepted the credentials. */
+  ok: boolean;
+  /** HTTP status of the probe, when there was one. */
+  status?: number;
+  /** "auth" = 401/403, "cors" = the browser refused the request, "http" = the
+   *  server answered with an error, "network" = nothing answered. */
+  reason?: "auth" | "cors" | "http" | "network";
+};
+
+/**
+ * Probe the WebDAV root so 测试链接 can say whether the URL, the credentials
+ * and the CORS setup work before the user uploads a workspace over it.
+ *
+ * PROPFIND with Depth: 0 is what every WebDAV server implements; a few
+ * servers reject the preflight, so OPTIONS and a plain GET are tried in turn
+ * and any answer (even 405) counts as "the server is reachable".
+ */
+export async function webDavTest(config: WebDavConfig): Promise<WebDavTestResult> {
+  const base = config.url.trim();
+  if (!base) throw new Error("URL required");
+  const headers = { Authorization: authHeader(config.user, config.password) };
+  const attempts: Array<{ method: string; extra?: Record<string, string> }> = [
+    { method: "PROPFIND", extra: { Depth: "0", "Content-Type": "application/xml" } },
+    { method: "OPTIONS" },
+    { method: "GET" },
+  ];
+  let last: WebDavTestResult = { ok: false, reason: "network" };
+  for (const attempt of attempts) {
+    let res: Response;
+    try {
+      res = await fetch(base, { method: attempt.method, headers: { ...headers, ...attempt.extra } });
+    } catch {
+      // A refused request is usually the server's CORS policy (or no network).
+      last = { ok: false, reason: "cors" };
+      continue;
+    }
+    if (res.status === 401 || res.status === 403) return { ok: false, status: res.status, reason: "auth" };
+    if (res.ok || res.status === 207 || res.status === 405) return { ok: true, status: res.status };
+    last = { ok: false, status: res.status, reason: "http" };
+  }
+  return last;
+}
+
 export function parseSnapshot(data: unknown): WorkspaceSnapshot {
   const s = data as Partial<WorkspaceSnapshot>;
   if (!s || s.format !== "lwcd-workbench" || (s.version !== 1 && s.version !== 2) || !Array.isArray(s.panes)) {

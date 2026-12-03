@@ -1,16 +1,26 @@
 /**
- * Pivot-point support/resistance, the way a precious-metal terminal draws it:
- * one pivot (轴心点) with a resistance above and a support below.
+ * Support and resistance, drawn the way a charting terminal does it.
  *
- * The window matters more than the formula. Taking the high, low and close of
- * the *last* bar gives a range no wider than a single session, so on a 3,600
- * index every level landed inside 24 points and the seven lines were drawn on
- * top of each other. The window therefore starts at the last 20 bars and grows
- * to 60 / 120 / 250 until its range is at least 0.4% of the price — the
- * smallest span that keeps R1, P and S1 legibly apart on a 1,000 px pane.
+ * Two separate ideas are used here, because they answer different questions:
  *
- * The classic floor-pivot formulas always satisfy R3 > R2 > R1 > P > S1 > S2 >
- * S3, so a label can sit exactly on its own line.
+ *  1. 波段拐点 (swing points) — the actual support/resistance *levels*.
+ *     A bar is a swing low when its low is under the lows of the three bars on
+ *     each side (three per side is the usual default), and a swing high when
+ *     its high is above the highs on both sides. Only the last 50 bars are
+ *     scanned, which at 5m/15m covers a few sessions and at 1d covers a couple
+ *     of months. Nearby pivots are then merged into one cluster, so a level is
+ *     "where price turned three times", not "one particular bar".
+ *
+ *  2. 枢轴点 (floor pivot) — a single reference line from the *previous
+ *     completed* bar: P = (H+L+C)/3. This is what the pocket terminal prints as
+ *     轴心点, and it must use the previous bar, not a 20-bar range: taking the
+ *     range of 20 bars gives a weighted average of two months of prices, which
+ *     is why our number (3606) was ~50 points away from the correct 3557.
+ *
+ * The swing levels are what gets drawn as 第一压力 / 第一支撑; the pivot is the
+ * grey reference line in between. They cannot collapse onto each other: swing
+ * points are real turning prices, and any level closer than 0.2% to another is
+ * dropped.
  */
 import { LineStyle, type IChartApi, type ISeriesApi, type IPriceLine } from "lightweight-charts";
 import type { Candle } from "./data";
@@ -20,41 +30,138 @@ import { formatValue } from "./legend";
 export type SRKind = "resistance" | "support" | "pivot";
 export type SRLevel = { price: number; kind: SRKind; label: string; n: number };
 
-/** Bars considered, smallest first. A window is kept once it is wide enough. */
-const PIVOT_WINDOWS = [20, 60, 120, 250];
-/** 0.4% of the price: below that R1/P/S1 collapse into one line. */
-const MIN_RANGE_RATIO = 0.004;
-
-export type PivotBasis = { high: number; low: number; close: number; bars: number };
+/** Bars on each side that must be lower / higher to confirm a turn. */
+export const SWING_WING = 3;
+/** How far back the swings are searched, in bars of the current period. */
+export const SWING_LOOKBACK = 50;
 
 /**
- * High, low and close of the window the levels are derived from: the last 20
- * bars, widened step by step until the range is big enough to be useful.
+ * The same idea, sized to the period. 50 bars is two months on a daily chart
+ * (good) but two days on 15m, where a single rally owns the whole window and
+ * the "nearest" level ends up 2 points from the price. Short periods get the
+ * shorter window traders actually use.
  */
+export function swingLookback(period?: { unit?: string }): number {
+  if (period?.unit === "m") return 25;
+  if (period?.unit === "h") return 35;
+  return SWING_LOOKBACK;
+}
+/**
+ * Two turns closer than this fraction of the price belong to the same level.
+ * 0.6% of a 3,600 index is ~22 points — the width of a real intraday shelf.
+ */
+export const CLUSTER_TOL_RATIO = 0.006;
+/** Levels closer than this are the same line; only one label is drawn. */
+const DEDUPE_RATIO = 0.002;
+
+export type Swing = { index: number; price: number };
+export type LevelCluster = { price: number; touches: number; last: number };
+
+/**
+ * Swing highs and lows over the last `lookback` bars. A bar needs `wing` bars
+ * on both sides, so the newest `wing` bars can never be a confirmed turn.
+ * Ties are broken to keep one pivot per flat top / bottom instead of a run of
+ * duplicates: equal highs on the left belong to the earlier bar, equal highs
+ * on the right to the later one.
+ */
+export function findSwings(
+  candles: Candle[],
+  wing = SWING_WING,
+  lookback = SWING_LOOKBACK,
+): { highs: Swing[]; lows: Swing[] } {
+  const total = candles.length;
+  const highs: Swing[] = [];
+  const lows: Swing[] = [];
+  if (total < wing * 2 + 1) return { highs, lows };
+  const from = Math.max(wing, total - lookback);
+  const to = total - wing - 1;
+
+  for (let i = from; i <= to; i++) {
+    const h = Number(candles[i].high);
+    const l = Number(candles[i].low);
+    if (!Number.isFinite(h) || !Number.isFinite(l)) continue;
+    let isHigh = true;
+    let isLow = true;
+    for (let k = 1; k <= wing; k++) {
+      const left = candles[i - k];
+      const right = candles[i + k];
+      if (Number(left.high) >= h || Number(right.high) > h) isHigh = false;
+      if (Number(left.low) <= l || Number(right.low) < l) isLow = false;
+      if (!isHigh && !isLow) break;
+    }
+    if (isHigh) highs.push({ index: i, price: h });
+    if (isLow) lows.push({ index: i, price: l });
+  }
+  return { highs, lows };
+}
+
+/**
+ * Greedy price clustering: walk the pivots from low to high and keep adding to
+ * the open cluster while the gap stays inside `tolerance`. The cluster price is
+ * the mean of its members, so a level sits in the middle of the turns that
+ * formed it rather than on the first one.
+ */
+export function clusterLevels(points: Swing[], tolerance: number): LevelCluster[] {
+  if (!points.length) return [];
+  const sorted = [...points].sort((a, b) => a.price - b.price);
+  const tol = Math.max(tolerance, 1e-9);
+  const out: LevelCluster[] = [];
+  let sum = sorted[0].price;
+  let count = 1;
+  let last = sorted[0].index;
+  let anchor = sorted[0].price;
+
+  for (let i = 1; i < sorted.length; i++) {
+    const point = sorted[i];
+    if (point.price - anchor <= tol) {
+      sum += point.price;
+      count++;
+      last = Math.max(last, point.index);
+      continue;
+    }
+    out.push({ price: sum / count, touches: count, last });
+    sum = point.price;
+    count = 1;
+    last = point.index;
+    anchor = point.price;
+  }
+  out.push({ price: sum / count, touches: count, last });
+  return out;
+}
+
+/** High, low and close of the previous completed bar — the floor-pivot input. */
+export type PivotBasis = { high: number; low: number; close: number; bars: number };
+
 export function pivotBasis(candles: Candle[]): PivotBasis | null {
   const total = candles.length;
   if (!total) return null;
-  const close = Number(candles[total - 1].close);
-  if (!Number.isFinite(close)) return null;
-  const minRange = Math.abs(close) * MIN_RANGE_RATIO;
+  // The last bar is the one being formed; the pivot is defined on the last
+  // *finished* period. With a single bar there is nothing else to use.
+  const index = total > 1 ? total - 2 : total - 1;
+  const bar = candles[index];
+  const high = Number(bar.high);
+  const low = Number(bar.low);
+  const close = Number(bar.close);
+  if (![high, low, close].every(Number.isFinite) || high < low) return null;
+  return { high, low, close, bars: 1 };
+}
 
-  let basis: PivotBasis | null = null;
-  for (const span of PIVOT_WINDOWS) {
-    const from = Math.max(0, total - span);
-    let high = -Infinity;
-    let low = Infinity;
-    for (let i = from; i < total; i++) {
-      const h = Number(candles[i].high);
-      const l = Number(candles[i].low);
-      if (Number.isFinite(h)) high = Math.max(high, h);
-      if (Number.isFinite(l)) low = Math.min(low, l);
-    }
-    if (!Number.isFinite(high) || !Number.isFinite(low)) return null;
-    basis = { high, low, close, bars: total - from };
-    // Wide enough, or already looking at the whole series.
-    if (high - low >= minRange || from === 0) break;
-  }
-  return basis;
+/** Classic floor pivots, used as the fallback and for the axis line. */
+export function floorPivots(basis: PivotBasis): {
+  pivot: number; r1: number; r2: number; r3: number; s1: number; s2: number; s3: number;
+} {
+  const { high, low, close } = basis;
+  const pivot = (high + low + close) / 3;
+  const range = high - low;
+  return {
+    pivot,
+    r1: 2 * pivot - low,
+    r2: pivot + range,
+    r3: high + 2 * (pivot - low),
+    s1: 2 * pivot - high,
+    s2: pivot - range,
+    s3: low - 2 * (high - pivot),
+  };
 }
 
 const CN_ORDINALS = ["一", "二", "三"];
@@ -68,53 +175,89 @@ function levelLabel(kind: SRKind, n: number, lang: Lang): string {
 }
 
 /**
- * Floor pivots: P = (H+L+C)/3, then the levels on each side. `perSide` keeps
- * only R1..Rn / S1..Sn.
+ * The levels shown on the pane: up to `perSide` swing clusters on each side of
+ * the last close, plus the floor pivot. A side with no confirmed swing falls
+ * back to the classic R1 / S1 measured from the previous bar, so the pane is
+ * never missing half of its pair.
  */
-export function computeSupportResistance(candles: Candle[], perSide: number, lang: Lang): SRLevel[] {
+export function computeSupportResistance(
+  candles: Candle[],
+  perSide: number,
+  lang: Lang,
+  lookback = SWING_LOOKBACK,
+): SRLevel[] {
   const basis = pivotBasis(candles);
   if (!basis) return [];
-  const { high, low, close } = basis;
+  const last = Number(candles[candles.length - 1].close);
+  const ref = Number.isFinite(last) ? last : basis.close;
+  // Tolerance follows the instrument, not just the price: 0.6% of a 3,600
+  // index is 22 points, which on a 15-minute chart (whole range ~20 points)
+  // would merge every turn into one level. The window's own range caps it.
+  const window = candles.slice(-lookback);
+  const highs = window.map((c) => Number(c.high)).filter(Number.isFinite);
+  const lows = window.map((c) => Number(c.low)).filter(Number.isFinite);
+  const span = highs.length && lows.length ? Math.max(...highs) - Math.min(...lows) : NaN;
+  const tolerance = Math.max(
+    Math.abs(ref) * 0.001,
+    Math.min(Math.abs(ref) * CLUSTER_TOL_RATIO, Number.isFinite(span) ? span * 0.12 : Infinity),
+  );
+  const pivots = floorPivots(basis);
 
-  const p = (high + low + close) / 3;
-  const range = high - low;
+  const swings = findSwings(candles, SWING_WING, lookback);
+  const supports = clusterLevels(swings.lows, tolerance)
+    .filter((c) => c.price < ref)
+    .sort((a, b) => b.price - a.price);
+  const resistances = clusterLevels(swings.highs, tolerance)
+    .filter((c) => c.price > ref)
+    .sort((a, b) => a.price - b.price);
+
+  const limit = Math.max(1, Math.min(3, Math.floor(perSide) || 1));
   const raw: Array<{ price: number; kind: SRKind; n: number }> = [
-    { price: p, kind: "pivot", n: 0 },
-    { price: 2 * p - low, kind: "resistance", n: 1 },
-    { price: p + range, kind: "resistance", n: 2 },
-    { price: high + 2 * (p - low), kind: "resistance", n: 3 },
-    { price: 2 * p - high, kind: "support", n: 1 },
-    { price: p - range, kind: "support", n: 2 },
-    { price: low - 2 * (high - p), kind: "support", n: 3 },
+    { price: pivots.pivot, kind: "pivot", n: 0 },
   ];
-
-  const limit = Math.max(1, Math.min(3, Math.floor(perSide) || 3));
-  const out: SRLevel[] = [];
-  const tolerance = Math.max(Math.abs(close) * 0.0002, 1e-6);
-  for (const level of raw) {
-    if (level.kind !== "pivot" && level.n > limit) continue;
-    if (!Number.isFinite(level.price)) continue;
-    // A dead-flat window collapses every level onto P; keep one label per price.
-    if (out.some((seen) => Math.abs(seen.price - level.price) <= tolerance)) continue;
-    out.push({
-      price: level.price,
-      kind: level.kind,
-      n: level.n,
-      label: levelLabel(level.kind, level.n, lang),
+  for (let i = 0; i < limit; i++) {
+    raw.push({
+      price: resistances[i]?.price ?? (i === 0 ? pivots.r1 : NaN),
+      kind: "resistance",
+      n: i + 1,
+    });
+    raw.push({
+      price: supports[i]?.price ?? (i === 0 ? pivots.s1 : NaN),
+      kind: "support",
+      n: i + 1,
     });
   }
-  // Top of the pane first, so the labels can be laid out without reordering.
+
+  const out: SRLevel[] = [];
+  const gap = Math.max(Math.abs(ref) * DEDUPE_RATIO, 1e-6);
+  for (const level of raw) {
+    if (!Number.isFinite(level.price)) continue;
+    const price = level.price;
+    const label = levelLabel(level.kind, level.n, lang);
+    const duplicate = out.findIndex((seen) => Math.abs(seen.price - price) <= gap);
+    if (duplicate >= 0) {
+      // Two labels on one line read as one level with the wrong name. A swing
+      // level is the one a trader drew, so it takes the place of the pivot.
+      if (out[duplicate].kind === "pivot" && level.kind !== "pivot") {
+        out[duplicate] = { price, kind: level.kind, n: level.n, label };
+      }
+      continue;
+    }
+    out.push({ price, kind: level.kind, n: level.n, label });
+  }
   return out.sort((a, b) => b.price - a.price);
 }
 
 const RESISTANCE_COLOR = "#f23645";
 const SUPPORT_COLOR = "#089981";
 const PIVOT_COLOR = "#9aa0a6";
+const TAG_HEIGHT = 14;
 
 /**
  * The levels are price lines (dashed red / green, solid grey for the pivot).
- * Their numbers are plain text sitting just above the line at the left edge —
- * no box, no border, and nothing over the price scale on the right.
+ * Their numbers are plain text sitting just *above* the line at the left edge:
+ * no box, no background, no border — nothing that would cover the line itself
+ * or the candles behind it.
  */
 export class SupportResistanceLayer {
   private lines: IPriceLine[] = [];
@@ -133,10 +276,10 @@ export class SupportResistanceLayer {
     this.resize?.observe(layer);
   }
 
-  update(candles: Candle[], count: number, visible: boolean, lang: Lang): void {
+  update(candles: Candle[], count: number, visible: boolean, lang: Lang, lookback = SWING_LOOKBACK): void {
     this.clear();
     if (!visible || !candles.length) return;
-    this.levels = computeSupportResistance(candles, count, lang);
+    this.levels = computeSupportResistance(candles, count, lang, lookback);
     for (const level of this.levels) {
       const line = this.series.createPriceLine({
         price: level.price,
@@ -156,10 +299,14 @@ export class SupportResistanceLayer {
   }
 
   /**
-   * One tag per level, sitting on top of its own line (bottom edge on the
-   * line, like the pocket terminal). Levels are processed top to bottom and
-   * the cursor only ever moves down, so a label can never jump above the line
-   * that sits above it (the R2 / R3 mix-up).
+   * One tag per level, with no box behind it.
+   *
+   * Each tag tries the space just above its line first, then just below it.
+   * A candidate is accepted only if it overlaps no other tag and covers no
+   * level line — that second rule is what the old filled boxes broke. When
+   * both candidates fail the number is skipped; its line stays, and zooming
+   * in frees the space again. Levels are walked top to bottom so the numbers
+   * keep their price order.
    */
   private draw(): void {
     if (!this.levels.length) {
@@ -168,17 +315,29 @@ export class SupportResistanceLayer {
     }
     const height = this.layer.clientHeight;
     if (!height) return;
-    const TAG = 14;
-    let cursor = 0;
-    const fragment = document.createDocumentFragment();
+
+    const rows: Array<{ level: SRLevel; y: number }> = [];
     for (const level of this.levels) {
       const y = this.series.priceToCoordinate(level.price);
       if (y == null || y < 0 || y > height) continue;
-      // Bottom edge on the line: the number reads as a caption, not as a band
-      // that hides the candles underneath.
-      const top = Math.max(Math.round(y) - TAG + 1, cursor);
-      if (top > height - TAG) continue;
-      cursor = top + TAG;
+      rows.push({ level, y });
+    }
+    rows.sort((a, b) => a.y - b.y);
+
+    const placed: Array<{ top: number; bottom: number }> = [];
+    const fragment = document.createDocumentFragment();
+    for (const { level, y } of rows) {
+      let top: number | null = null;
+      for (const candidate of [Math.round(y) - TAG_HEIGHT - 1, Math.round(y) + 2]) {
+        if (candidate < 0 || candidate + TAG_HEIGHT > height) continue;
+        if (placed.some((box) => candidate < box.bottom && candidate + TAG_HEIGHT > box.top)) continue;
+        if (rows.some((row) => candidate <= row.y && row.y < candidate + TAG_HEIGHT)) continue;
+        top = candidate;
+        break;
+      }
+      if (top === null) continue;
+      placed.push({ top, bottom: top + TAG_HEIGHT });
+
       const tag = document.createElement("div");
       tag.className = `sr-tag ${level.kind === "resistance" ? "res" : level.kind === "support" ? "sup" : "pivot"}`;
       tag.style.top = `${top}px`;

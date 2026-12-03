@@ -34,6 +34,7 @@
     "lightweight-charts": "^5.0.0"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
     "fancy-canvas": "^2.1.0",
     "lightweight-charts": "^5.2.1",
     "typescript": "^5.7.2",

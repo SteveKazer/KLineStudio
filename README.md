@@ -74,8 +74,19 @@ volume-based tools, shapes, text and notes). List: [docs/TOOLS.md](docs/TOOLS.md
 > source** you can switch to `Custom API` and enter an HTTP template such as
 > `https://your-api.com/kline?symbol={symbol}&period={period}&adjust={adjust}`.
 > The endpoint must return `[{time,open,high,low,close}, ...]` with `time` as a
-> Unix timestamp in seconds. Only `demo/provider.ts` / `demo/eastmoney.ts` need
-> changing to plug in another vendor.
+> Unix timestamp in seconds. Only `demo/provider.ts` need changing to plug in
+> another vendor.
+>
+> **Why the desktop build fetches from Rust:** neither East Money's `push2*`
+> hosts nor `qt.gtimg.cn` send `Access-Control-Allow-Origin`, so a webview
+> `fetch` is rejected before the body arrives (the old "Failed to fetch").
+> `demo/net.ts` therefore routes every request through the `kline_http_get`
+> Tauri command (reqwest, no same-origin policy) and only uses `fetch` in a
+> plain browser tab, where CORS applies. When East Money's CDN is unreachable
+> at all — some networks reset `push2his` right after the TLS handshake — the
+> loader falls back to Tencent (`demo/tencent.ts`, daily/week/month plus
+> 1/5/15/30/60-minute bars, grouped locally for other counts), then to the
+> cached candles, and the status bar says which one answered.
 >
 > The last-close price line is off by default; the top-bar **Close line**
 > button turns it on for every pane. The drawing selection bar appears only

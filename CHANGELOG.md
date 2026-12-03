@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### Fixed (fork, round 6)
+
+- **The desktop build actually loads quotes.** Neither East Money's `push2*`
+  hosts nor Tencent answer with CORS headers, so every request made by the
+  webview was dropped before the body arrived ("Failed to fetch"). Requests now
+  go through a new `kline_http_get` Tauri command (reqwest + rustls, no
+  same-origin policy, 20 s timeout, http(s) only); a browser tab still uses
+  `fetch`.
+- **A dead quote CDN no longer means an empty chart.** If East Money fails the
+  loader asks Tencent (`web.ifzq.gtimg.cn` daily/week/month, `ifzq.gtimg.cn`
+  1/5/15/30/60-minute, unsupported counts merged locally, US tickers retried
+  with the right exchange suffix), then the cached candles. The status bar says
+  which source answered instead of hiding the switch.
+
+### Changed (fork, round 6)
+
+- **Settings → data source** shows whether the desktop network bridge is active;
+  the custom-API template also goes through it, so a CORS-less endpoint works.
+- `@tauri-apps/cli` is a dev dependency, so `npm run desktop:dev` works on a
+  fresh clone instead of requiring a globally installed CLI.
+- 38 new unit tests: transport selection and response shape, JSONP/JSON bodies,
+  Tencent symbol/interval/time/row mapping, US suffix fallback, quote parsing,
+  and the provider's eastmoney → tencent → cache contract.
+
 ### Changed (fork, round 5)
 
 - **Gap bands match East Money.** No border, no badge: the price range is plain

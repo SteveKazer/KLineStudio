@@ -20,8 +20,11 @@ import {
 } from "./data";
 import { groupName, placementText, sectionName, systemLang, t, toolName, type Lang } from "./i18n";
 import { GapOverlay } from "./gaps";
-import { loadCandles, loadDataSource, normalizeDataSource, saveDataSource, type DataSourceConfig } from "./provider";
-import { fetchEastmoneyQuotes, resolveEastmoneySymbol, searchEastmoney, type Quote } from "./eastmoney";
+import {
+  loadCandlesWithSource, loadDataSource, loadQuotes, normalizeDataSource, resetEastmoneyCircuit, saveDataSource,
+  type DataSourceConfig,
+} from "./provider";
+import { resolveEastmoneySymbol, searchEastmoney, type Quote } from "./eastmoney";
 import {
   INDICATOR_META, MAX_MA_LINES,
   defaultIndicators, IndicatorLayer, normalizeIndicators, type IndicatorConfig,
@@ -31,6 +34,7 @@ import { askConfirm, askText } from "./dialog";
 import { makeLabelFormatter } from "./labels";
 import { SupportResistanceLayer } from "./support-resistance";
 import { PriceTagLayer, hidesPriceAxisLabel } from "./price-tags";
+import { isDesktopShell } from "./net";
 import {
   INDEX_GROUP_ID, addGroup, addToGroup, defaultWatchlist, isFavorite,
   loadWatchlist, normalizeWatchlist, removeFromGroup, removeGroup, renameGroup,
@@ -899,7 +903,7 @@ function refreshQuotes(): void {
   const codes = [...new Set(watchlist.groups.flatMap((g) => g.symbols))];
   if (!codes.length) return;
   const seq = ++quotesSeq;
-  void fetchEastmoneyQuotes(codes).then((found) => {
+  void loadQuotes(codes).then((found) => {
     if (seq !== quotesSeq) return;
     quotes = found;
     if (quoteCells.size) {
@@ -1437,11 +1441,14 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     if (dm.selection().length) dm.select([]);
     const cacheKey = candleCacheKey(pane.state.symbol, pane.state.period, pane.state.adjust);
     try {
-      const candles = await loadCandles(pane.state.symbol, pane.state.period, pane.state.adjust, dataSource);
+      const loaded = await loadCandlesWithSource(pane.state.symbol, pane.state.period, pane.state.adjust, dataSource);
       if (seq !== loadSeq) return;
+      const candles = loaded.candles;
       pane.candles = candles;
       series.setData(candles);
       writeCandleCache(cacheKey, candles);
+      // East Money unreachable? Say so once instead of looking like magic.
+      if (loaded.source === "tencent") flash(t(lang, "dataSourceTencent"));
       // Each symbol has its own price range; setData recomputes the axis scale.
       const from = Math.max(0, candles.length - 160);
       chart.timeScale().setVisibleLogicalRange({ from, to: candles.length + 12 });
@@ -1748,6 +1755,9 @@ function applyLanguage(): void {
   $("ind-reset").textContent = t(lang, "reset");
   $("ind-cancel").textContent = t(lang, "cancel");
   $("style-cancel").textContent = t(lang, "cancel");
+  const bridgeHint = $("data-bridge-hint");
+  bridgeHint.textContent = t(lang, "dataSourceBridge");
+  bridgeHint.hidden = !isDesktopShell();
   $("style-apply").textContent = t(lang, "saveSettings");
   $("data-apply").textContent = t(lang, "saveSettings");
   $("reset-workspace").textContent = t(lang, "resetWorkspace");
@@ -2120,6 +2130,9 @@ function wireDataSource(): void {
   $("data-apply").onclick = () => {
     dataSource = normalizeDataSource({ provider: select.value, apiTemplate: input.value.trim() });
     saveDataSource(dataSource);
+    // Saving the settings is the user asking for a fresh attempt, so drop the
+    // "East Money is down" memo instead of serving Tencent for another 5 minutes.
+    resetEastmoneyCircuit();
     for (const p of panes) void p.applyData();
     renderSearchResults();
     const msg = dataSource.provider === "eastmoney"

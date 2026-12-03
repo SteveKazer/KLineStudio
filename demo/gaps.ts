@@ -47,18 +47,25 @@ export function findGaps(data: Candle[], count: number): Gap[] {
   return gaps.slice(-Math.max(1, count));
 }
 
-const GAP_FILL = "rgba(222, 227, 234, 0.22)";
-const GAP_STROKE = "rgba(226, 231, 238, 0.82)";
-const GAP_TEXT = "#e4e8ee";
+/** Fallbacks when the stylesheet does not define the gap variables. */
+const GAP_FILL_FALLBACK = "rgba(222, 227, 234, 0.22)";
+const GAP_TEXT_FALLBACK = "#cdd2d8";
 
 function price(value: number): string {
   return value >= 1000 ? value.toFixed(2) : value >= 10 ? value.toFixed(2) : value.toFixed(3);
 }
 
+/** Rough advance width of the numeric label at 10px, enough to reserve room
+ *  for it without a canvas measure per frame. */
+function labelWidth(text: string): number {
+  return Array.from(text).reduce((w, ch) => w + (/[\u3000-\u9fff]/.test(ch) ? 9 : 5.4), 0);
+}
+
 /**
- * Light grey-white gap boxes over the candles, East Money style: the band runs
- * from the jumping bar to the newest bar while the gap stays open, with the
- * price range printed right beside it. Filled gaps are dropped by findGaps.
+ * Light grey gap bands over the candles, East Money style: the band runs from
+ * the jumping bar to the newest bar while the gap stays open, exactly as tall
+ * as the price range, with plain numbers written to its left (no box, no
+ * border). Filled gaps are dropped by findGaps.
  */
 export class GapOverlay {
   private data: Candle[] = [];
@@ -115,10 +122,13 @@ export class GapOverlay {
     svg.setAttribute("height", String(height));
     svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
 
+    // Theme colours come from the stylesheet so the labels stay readable after
+    // the appearance switch (light / dark / system).
+    const css = getComputedStyle(this.layer);
+    const fill = css.getPropertyValue("--gap-fill").trim() || GAP_FILL_FALLBACK;
+    const textColor = css.getPropertyValue("--gap-label").trim() || GAP_TEXT_FALLBACK;
+
     let drawn = 0;
-    // Labels stay level with their own band; when two would collide the later
-    // one slides right instead of up, so the number never points at the wrong
-    // pair of candles.
     const used: Array<[number, number, number, number]> = [];
     for (let i = candidates.length - 1; i >= 0 && drawn < this.count; i--) {
       const gap = candidates[i];
@@ -128,56 +138,57 @@ export class GapOverlay {
       const y2 = this.series.priceToCoordinate(gap.bottom);
       if (x1 == null || x2 == null || y1 == null || y2 == null) continue;
 
-      // Thin gaps (a fraction of a point) stay readable: at least 5 px tall,
-      // centred on the real range.
-      const mid = (y1 + y2) / 2;
-      const bandHeight = Math.max(5, Math.abs(y2 - y1));
-      const bandTop = mid - bandHeight / 2;
+      // Exact price range: a 0.1 gap stays 1 px instead of being inflated to a
+      // 5 px band that no longer matches its own numbers.
+      const bandTop = Math.min(y1, y2);
+      const bandHeight = Math.max(1, Math.abs(y2 - y1));
+      const mid = bandTop + bandHeight / 2;
       const left = Math.min(x1, x2);
       const right = width - 2;
+      if (right - left < 6) continue;
 
-      const box = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-      box.setAttribute("x", String(left));
-      box.setAttribute("y", String(bandTop));
-      box.setAttribute("width", String(Math.max(8, right - left)));
-      box.setAttribute("height", String(bandHeight));
-      box.setAttribute("fill", GAP_FILL);
-      box.setAttribute("stroke", GAP_STROKE);
-      box.setAttribute("stroke-width", "1");
-      box.setAttribute("stroke-dasharray", "3 2");
-      svg.append(box);
+      const band = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+      band.setAttribute("x", String(left));
+      band.setAttribute("y", String(bandTop));
+      band.setAttribute("width", String(right - left));
+      band.setAttribute("height", String(bandHeight));
+      band.setAttribute("fill", fill);
+      svg.append(band);
 
-      const text = `缺口 ${price(gap.bottom)}-${price(gap.top)}`;
-      const tagWidth = 10 + Array.from(text).reduce((w, ch) => w + (/[\u3000-\u9fff]/.test(ch) ? 10 : 5.6), 0);
-      const tagY = Math.max(2, Math.min(height - 15, mid - 6.5));
-      let tagX = Math.max(2, Math.min(width - tagWidth - 2, x2 + 6));
-      for (let guard = 0; guard < 8; guard++) {
-        const clash = used.find(([lx, ly, rx, ry]) =>
-          tagX < rx + 3 && tagX + tagWidth > lx - 3 && tagY + 13 > ly && tagY < ry);
-        if (!clash) break;
-        tagX = Math.min(width - tagWidth - 2, clash[2] + 4);
-        if (tagX >= width - tagWidth - 2) break;
+      // East Money writes the range as plain numbers: no frame, no badge, and
+      // to the LEFT of the band so it never sits on top of the candles.
+      const text = `${price(gap.bottom)}-${price(gap.top)}`;
+      const w = labelWidth(text);
+      let tagX = left - w - 6;
+      let tagY = mid - 6;
+      let above = false;
+      if (tagX < 2) {
+        // No room on the left (band starts at the viewport edge): sit just
+        // above the band instead of covering the price action.
+        tagX = left + 3;
+        tagY = bandTop - 13;
+        above = true;
       }
-      tagX = Math.max(2, Math.min(width - tagWidth - 2, tagX));
-      used.push([tagX, tagY, tagX + tagWidth, tagY + 13]);
-
-      const tagBg = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-      tagBg.setAttribute("x", String(tagX));
-      tagBg.setAttribute("y", String(tagY));
-      tagBg.setAttribute("width", String(tagWidth));
-      tagBg.setAttribute("height", "13");
-      tagBg.setAttribute("rx", "2");
-      tagBg.setAttribute("fill", "rgba(20, 21, 23, 0.82)");
-      tagBg.setAttribute("stroke", GAP_STROKE);
-      svg.append(tagBg);
+      if (tagY < 2) tagY = bandTop + 2;
+      // Two gaps can share a height; slide right (never up) so a number always
+      // keeps pointing at its own band.
+      for (let guard = 0; guard < 6; guard++) {
+        const clash = used.find(([lx, ly, rx, ry]) =>
+          tagX < rx + 4 && tagX + w > lx - 4 && tagY + 12 > ly && tagY < ry);
+        if (!clash) break;
+        tagX = Math.min(width - w - 2, clash[2] + 6);
+      }
+      if (tagX < 2 || tagX + w > width - 1) continue;
+      used.push([tagX, tagY, tagX + w, tagY + 12]);
 
       const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
       label.textContent = text;
-      label.setAttribute("fill", GAP_TEXT);
+      label.setAttribute("fill", textColor);
       label.setAttribute("font-size", "10");
       label.setAttribute("font-family", "inherit");
-      label.setAttribute("x", String(tagX + 5));
+      label.setAttribute("x", String(tagX));
       label.setAttribute("y", String(tagY + 9.5));
+      if (above) label.setAttribute("opacity", "0.9");
       svg.append(label);
       drawn++;
     }

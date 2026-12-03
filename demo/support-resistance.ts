@@ -1,68 +1,74 @@
-/** Pocket-metal style support/resistance levels derived from swing highs/lows. */
+/**
+ * Pivot-point support/resistance, the way a precious-metal terminal draws it:
+ * one pivot (轴心点) from the last bar, three levels above and three below.
+ *
+ * The previous version clustered swing highs/lows, which produced levels with
+ * no fixed relationship to each other: R2 could end up above R3 and the labels
+ * had to be nudged around, so the numbers stopped matching their lines. The
+ * classic floor-pivot formulas always satisfy R3 > R2 > R1 > P > S1 > S2 > S3,
+ * so a label can sit exactly on its own line.
+ */
 import { LineStyle, type IChartApi, type ISeriesApi, type IPriceLine } from "lightweight-charts";
 import type { Candle } from "./data";
 import { t, type Lang } from "./i18n";
 import { formatValue } from "./legend";
 
-export type SRLevel = { price: number; resistance: boolean; label: string };
-
-export function computeSupportResistance(candles: Candle[], max: number, lang: Lang): SRLevel[] {
-  if (candles.length < 12) return [];
-  const last = Number(candles[candles.length - 1].close);
-  const recent = candles.slice(-180);
-  const width = 3;
-  const candidates: number[] = [];
-  for (let i = width; i < recent.length - width; i++) {
-    const window = recent.slice(i - width, i + width + 1);
-    const high = Number(recent[i].high);
-    const low = Number(recent[i].low);
-    if (high >= Math.max(...window.map((c) => Number(c.high)))) candidates.push(high);
-    if (low <= Math.min(...window.map((c) => Number(c.low)))) candidates.push(low);
-  }
-  candidates.sort((a, b) => a - b);
-  const tolerance = Math.max(last * 0.003, 0.0001);
-  const clusters: Array<{ sum: number; count: number }> = [];
-  for (const price of candidates) {
-    const prev = clusters[clusters.length - 1];
-    if (prev && price - prev.sum / prev.count <= tolerance) {
-      prev.sum += price;
-      prev.count++;
-    } else {
-      clusters.push({ sum: price, count: 1 });
-    }
-  }
-  const ranked = clusters
-    .map((c) => ({ price: c.sum / c.count, touches: c.count, distance: Math.abs(c.sum / c.count - last) }))
-    .sort((a, b) => b.touches - a.touches || a.distance - b.distance);
-  // Pocket-metal style: keep a fixed number of resistance levels above the
-  // last close and the same number of support levels below it. When swing
-  // clusters are not enough, fill with the nearest traded high/low.
-  const perSide = Math.max(1, Math.min(3, max));
-  const above = ranked.filter((r) => r.price > last).slice(0, perSide);
-  const below = ranked.filter((r) => r.price <= last).slice(0, perSide);
-  const fill = (list: typeof ranked, prices: number[]) => {
-    for (const price of prices) {
-      if (list.length >= perSide) break;
-      if (list.some((r) => Math.abs(r.price - price) <= tolerance)) continue;
-      list.push({ price, touches: 0, distance: Math.abs(price - last) });
-    }
-  };
-  fill(above, [...new Set(candles.map((c) => Number(c.high)))].filter((p) => p > last).sort((a, b) => a - b));
-  fill(below, [...new Set(candles.map((c) => Number(c.low)))].filter((p) => p <= last).sort((a, b) => b - a));
-  above.sort((a, b) => a.price - b.price);
-  below.sort((a, b) => b.price - a.price);
-  const label = (list: typeof ranked, resistance: boolean) => list.map((r, i) => ({
-    price: r.price,
-    resistance,
-    label: t(lang, resistance ? "resistance" : "support", { n: i + 1 }),
-  }));
-  return [...label(above, true), ...label(below, false)];
-}
+export type SRKind = "resistance" | "support" | "pivot";
+export type SRLevel = { price: number; kind: SRKind; label: string; n: number };
 
 /**
- * The levels themselves are price lines (dashed, full width); their numbers are
- * printed as tags on the LEFT edge of the pane, because the right edge belongs
- * to the price scale and the axis labels used to cover it.
+ * Floor pivots from the last completed bar: P = (H+L+C)/3, then the three
+ * levels on each side. `perSide` keeps only R1..Rn / S1..Sn.
+ */
+export function computeSupportResistance(candles: Candle[], perSide: number, lang: Lang): SRLevel[] {
+  if (candles.length < 2) return [];
+  const last = candles[candles.length - 1];
+  const high = Number(last.high);
+  const low = Number(last.low);
+  const close = Number(last.close);
+  if (![high, low, close].every(Number.isFinite)) return [];
+
+  const p = (high + low + close) / 3;
+  const range = high - low;
+  const raw: Array<{ price: number; kind: SRKind; n: number }> = [
+    { price: p, kind: "pivot", n: 0 },
+    { price: 2 * p - low, kind: "resistance", n: 1 },
+    { price: p + range, kind: "resistance", n: 2 },
+    { price: high + 2 * (p - low), kind: "resistance", n: 3 },
+    { price: 2 * p - high, kind: "support", n: 1 },
+    { price: p - range, kind: "support", n: 2 },
+    { price: low - 2 * (high - p), kind: "support", n: 3 },
+  ];
+
+  const limit = Math.max(1, Math.min(3, Math.floor(perSide) || 3));
+  const out: SRLevel[] = [];
+  const tolerance = Math.max(Math.abs(close) * 0.0002, 1e-6);
+  for (const level of raw) {
+    if (level.kind !== "pivot" && level.n > limit) continue;
+    if (!Number.isFinite(level.price)) continue;
+    // A dead-flat bar collapses every level onto P; keep one label per price.
+    if (out.some((seen) => Math.abs(seen.price - level.price) <= tolerance)) continue;
+    out.push({
+      price: level.price,
+      kind: level.kind,
+      n: level.n,
+      label: level.kind === "pivot"
+        ? t(lang, "pivotPoint")
+        : t(lang, level.kind === "resistance" ? "resistance" : "support", { n: level.n }),
+    });
+  }
+  // Top of the pane first, so the labels can be laid out without reordering.
+  return out.sort((a, b) => b.price - a.price);
+}
+
+const RESISTANCE_COLOR = "#f23645";
+const SUPPORT_COLOR = "#089981";
+const PIVOT_COLOR = "#9aa0a6";
+
+/**
+ * The levels are price lines (dashed red / green, solid grey for the pivot).
+ * Their numbers are plain text sitting ON the line at the left edge — no box,
+ * no border, and nothing over the price scale on the right.
  */
 export class SupportResistanceLayer {
   private lines: IPriceLine[] = [];
@@ -88,10 +94,11 @@ export class SupportResistanceLayer {
     for (const level of this.levels) {
       const line = this.series.createPriceLine({
         price: level.price,
-        color: level.resistance ? "#f23645" : "#089981",
+        color: level.kind === "resistance" ? RESISTANCE_COLOR
+          : level.kind === "support" ? SUPPORT_COLOR : PIVOT_COLOR,
         lineWidth: 1,
-        lineStyle: LineStyle.Dashed,
-        // No axis label: the tag on the left carries the number instead.
+        lineStyle: level.kind === "pivot" ? LineStyle.Solid : LineStyle.Dashed,
+        // No axis label: the text on the left carries the number instead.
         axisLabelVisible: false,
         title: "",
       });
@@ -102,7 +109,11 @@ export class SupportResistanceLayer {
     requestAnimationFrame(this.redraw);
   }
 
-  /** Place one tag per level, nudged down so two nearby levels never collide. */
+  /**
+   * One tag per level, vertically centred on its own line. The levels are
+   * processed top to bottom and the cursor only ever moves down, so a label
+   * can never jump above the line that sits above it (the R2 / R3 mix-up).
+   */
   private draw(): void {
     if (!this.levels.length) {
       this.layer.replaceChildren();
@@ -110,21 +121,17 @@ export class SupportResistanceLayer {
     }
     const height = this.layer.clientHeight;
     if (!height) return;
-    const used: Array<[number, number]> = [];
+    const TAG = 14;
+    let cursor = 2;
     const fragment = document.createDocumentFragment();
     for (const level of this.levels) {
       const y = this.series.priceToCoordinate(level.price);
-      if (y == null || y < 2 || y > height - 2) continue;
-      let top = Math.round(y) - 8;
-      for (let guard = 0; guard < 20; guard++) {
-        const clash = used.find(([a, b]) => top + 17 > a && top < b);
-        if (!clash) break;
-        top = clash[1] + 1;
-      }
-      if (top < 2 || top > height - 17) continue;
-      used.push([top, top + 17]);
+      if (y == null || y < 0 || y > height) continue;
+      const top = Math.max(Math.round(y - TAG / 2), cursor);
+      if (top > height - TAG) continue;
+      cursor = top + TAG;
       const tag = document.createElement("div");
-      tag.className = `sr-tag ${level.resistance ? "res" : "sup"}`;
+      tag.className = `sr-tag ${level.kind === "resistance" ? "res" : level.kind === "support" ? "sup" : "pivot"}`;
       tag.style.top = `${top}px`;
       tag.textContent = `${level.label} ${formatValue(level.price)}`;
       fragment.append(tag);

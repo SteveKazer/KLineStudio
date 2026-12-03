@@ -1869,16 +1869,49 @@ function openStyleDialog(pane: Pane): void {
 
   const main = colorRow("styleColor", "style-color", first.color);
 
-  const line = el("select") as HTMLSelectElement;
+  // Line style as a list of samples: a native <select> can only show words,
+  // and "dashed / dotted" are hard to picture. Every sample is the same size
+  // and right-aligned, so the three strokes line up for comparison.
+  const line = el("input") as HTMLInputElement;
+  line.type = "hidden";
   line.id = "style-line";
-  for (const value of ["solid", "dashed", "dotted"] as const) {
-    const option = el("option");
-    option.value = value;
-    option.textContent = t(lang, `line${value.charAt(0).toUpperCase()}${value.slice(1)}`);
-    line.append(option);
-  }
   line.value = first.lineStyle;
-  row("styleLineStyle").append(line);
+  const picker = el("div", "line-picker");
+  const sample = (kind: string): SVGSVGElement => {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "line-sample");
+    svg.setAttribute("viewBox", "0 0 72 14");
+    svg.setAttribute("width", "72");
+    svg.setAttribute("height", "14");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "line");
+    path.setAttribute("x1", "1");
+    path.setAttribute("y1", "7");
+    path.setAttribute("x2", "71");
+    path.setAttribute("y2", "7");
+    path.setAttribute("stroke", "currentColor");
+    path.setAttribute("stroke-width", "2");
+    path.setAttribute("stroke-linecap", kind === "solid" ? "round" : "butt");
+    if (kind === "dashed") path.setAttribute("stroke-dasharray", "7 4");
+    if (kind === "dotted") path.setAttribute("stroke-dasharray", "1.6 3.4");
+    svg.append(path);
+    return svg;
+  };
+  for (const value of ["solid", "dashed", "dotted"] as const) {
+    const option = el("button", `line-opt${value === first.lineStyle ? " on" : ""}`) as HTMLButtonElement;
+    option.type = "button";
+    option.dataset.value = value;
+    option.append(el("span", "line-name", t(lang, `line${value.charAt(0).toUpperCase()}${value.slice(1)}`)), sample(value));
+    option.onclick = () => {
+      line.value = value;
+      for (const node of Array.from(picker.children) as HTMLElement[]) {
+        node.classList.toggle("on", node.dataset.value === value);
+      }
+      previewStyle();
+    };
+    picker.append(option);
+  }
+  const lineRow = row("styleLineStyle");
+  lineRow.append(picker, line);
 
   const width = input("number", "style-width");
   width.min = "1"; width.max = "12"; width.step = "1";
@@ -1931,7 +1964,7 @@ function readHexColor(id: string): string | null {
  *  out, so previewing never flashes an unintended default. */
 function stylePatchFromForm(): StylePatch {
   const patch: StylePatch = {
-    lineStyle: $<HTMLSelectElement>("style-line").value as StylePatch["lineStyle"],
+    lineStyle: $<HTMLInputElement>("style-line").value as StylePatch["lineStyle"],
     width: Math.max(1, Math.min(12, Math.floor(Number($<HTMLInputElement>("style-width").value) || 1))),
   };
   const color = readHexColor("style-color");

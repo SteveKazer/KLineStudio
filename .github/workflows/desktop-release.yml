@@ -107,8 +107,21 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: desktop-*
-          merge-multiple: true
           path: artifacts
+      # Keep the six artifacts separate: the portable binaries share the same
+      # file name across targets (kline-studio / kline-studio.exe), so a flat
+      # merge would overwrite them. Rename the portables with the target label;
+      # the installers already carry their arch in the file name.
+      - name: Flatten installers with unique names
+        run: |
+          mkdir -p dist
+          for d in artifacts/desktop-*; do
+            label="${d##*desktop-}"
+            [ -f "$d/kline-studio" ] && cp "$d/kline-studio" "dist/KLineStudio-$label-portable"
+            [ -f "$d/kline-studio.exe" ] && cp "$d/kline-studio.exe" "dist/KLineStudio-$label-portable.exe"
+            find "$d/bundle" -type f -exec cp {} dist/ \;
+          done
+          ls -la dist
       - name: Create release with all architecture builds
         uses: softprops/action-gh-release@v2
         with:
@@ -121,7 +134,7 @@ jobs:
             macOS 首次打开请右键 → 打开。
 
             行情来自东方财富公开接口；内置品种为上证指数、深证成指、创业板指。
-          files: artifacts/*
-          fail_on_unmatched_files: false
+          files: dist/*
+          fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

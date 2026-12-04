@@ -1,6 +1,6 @@
 [package]
 name = "kline-studio"
-version = "1.1.0"
+version = "1.1.1"
 description = "K线工坊 — KLineStudio desktop shell"
 authors = ["SteveKazer"]
 edition = "2021"
@@ -16,6 +16,9 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-single-instance = "2"
+# About-page links (GitHub) must open in the system browser: a webview cannot
+# spawn its own `target="_blank"` window, so the click died silently.
+tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Quote APIs send no CORS headers, so the webview cannot fetch them directly.

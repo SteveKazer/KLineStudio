@@ -473,21 +473,53 @@ function openWatchMenu(x: number, y: number, group: WatchGroup, symbol: string):
   title.append(el("b", "", symbolName(symbol, lang)), document.createTextNode(`  ${displayCode(symbol)}`));
   menu.append(title);
 
-  for (const target of watchlist.groups) {
-    if (target.id === group.id) continue;
-    if (target.id === INDEX_GROUP_ID && isFavorite(watchlist, symbol)) continue;
-    menu.append(flyItem(t(lang, "watchMenuMove", { name: groupTitle(target) }), "", "", () => {
-      hideWatchMenu();
-      if (addToGroup(watchlist, target.id, symbol)) {
-        flash(t(lang, "addedToGroupShort", { name: groupTitle(target) }));
-      } else {
-        flash(t(lang, "alreadyInGroup", { name: groupTitle(target) }));
-      }
-      renderWatchlist();
-      refreshAllHeaders();
-      refreshQuotes();
-      scheduleSave();
-    }));
+  // One "move" row with a hover submenu: the group list can grow long, so the
+  // submenu scrolls instead of stretching the menu itself.
+  const targets = watchlist.groups.filter((target) =>
+    target.id !== group.id && !(target.id === INDEX_GROUP_ID && isFavorite(watchlist, symbol)));
+  if (targets.length) {
+    const move = el("button", "fly-item has-sub");
+    move.append(el("span", "", t(lang, "watchMenuMoveTo")), el("span", "submenu-arrow", "▸"));
+    const sub = el("div", "menu-sub");
+    for (const target of targets) {
+      const item = el("button", "fly-item sub-item");
+      item.append(el("span", "", groupTitle(target)));
+      item.onclick = () => {
+        hideWatchMenu();
+        if (addToGroup(watchlist, target.id, symbol)) {
+          flash(t(lang, "addedToGroupShort", { name: groupTitle(target) }));
+        } else {
+          flash(t(lang, "alreadyInGroup", { name: groupTitle(target) }));
+        }
+        renderWatchlist();
+        refreshAllHeaders();
+        refreshQuotes();
+        scheduleSave();
+      };
+      sub.append(item);
+    }
+    move.append(sub);
+    // Show on hover, clamp the panel inside the viewport and flip it left when
+    // the menu hugs the right edge of the screen. Visibility stays owned by the
+    // `sub-open` class (added on enter, removed on leave); this handler only
+    // measures and positions while the panel is briefly invisible.
+    move.addEventListener("mouseenter", () => {
+      move.classList.add("sub-open");
+      sub.style.visibility = "hidden";
+      const menuRect = menu.getBoundingClientRect();
+      const subW = sub.offsetWidth;
+      const subH = Math.min(sub.scrollHeight, sub.clientHeight);
+      const rowTop = move.offsetTop;
+      let top = rowTop;
+      if (top + subH > window.innerHeight - 8) top = Math.max(0, window.innerHeight - 8 - subH);
+      sub.style.top = `${top - menu.offsetTop}px`;
+      sub.style.left = menuRect.left + menu.offsetWidth + subW > window.innerWidth - 8
+        ? `${-subW}px`
+        : `${menu.offsetWidth}px`;
+      sub.style.visibility = "";
+    });
+    move.addEventListener("mouseleave", () => { move.classList.remove("sub-open"); });
+    menu.append(move);
   }
 
   const fav = isFavorite(watchlist, symbol);
@@ -1540,7 +1572,12 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   };
   pane.applyInvert = () => {
     chart.applyOptions({ rightPriceScale: { invertScale: pane.state.invert } });
-    requestAnimationFrame(() => pane.applyGaps());
+    requestAnimationFrame(() => {
+      pane.applyGaps();
+      // The price lines flip with the scale on their own; the number tags need
+      // an explicit relayout or they lag one mouse-move behind.
+      srLayer.refresh();
+    });
   };
   pane.applyGaps = () => gapOverlay.update(pane.candles, pane.state.gapCount, pane.state.gapsOn);
   pane.applyIndicators = () => {
@@ -2300,7 +2337,24 @@ function wireShell(): void {
   $("version").textContent = `v${VERSION}`;
   $("github").setAttribute("href", "https://github.com/SteveKazer/KLineStudio");
   $("github").innerHTML = `${ICONS.github} GitHub`;
-  $("contact").setAttribute("href", "https://github.com/SteveKazer/KLineStudio/issues");
+  // Contact mirrors the repo link for now: one address to keep in sync.
+  $("contact").setAttribute("href", "https://github.com/SteveKazer/KLineStudio");
+  // A desktop webview swallows `target="_blank"` (Tauri denies new windows), so
+  // the About page's GitHub link "did nothing" there. Route the click through
+  // the opener plugin, which hands the URL to the system browser.
+  const openExternal = (a: HTMLAnchorElement): void => {
+    a.addEventListener("click", (e) => {
+      const href = a.getAttribute("href") ?? "";
+      if (!href || href.startsWith("#")) return;
+      const host = window as unknown as { __TAURI__?: { opener?: { openUrl(url: string): Promise<void> } } };
+      const opener = host.__TAURI__?.opener;
+      if (!opener) return; // plain browser: let the anchor do its job
+      e.preventDefault();
+      void opener.openUrl(href).catch(() => {});
+    });
+  };
+  openExternal($<HTMLAnchorElement>("github"));
+  openExternal($<HTMLAnchorElement>("contact"));
 
   /* ── 检测更新 ───────────────────────────────────────────────────────────────
    * The desktop release workflow publishes every build under a `desktop-vX.Y.Z`

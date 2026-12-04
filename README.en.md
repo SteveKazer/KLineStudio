@@ -30,9 +30,9 @@ volume-based tools, shapes, text and notes). Full API reference:
   symbol panes, inverted K-line view.
 - **Gaps** — up to 3 gap bands. The band covers only the part later bars have
   *not* traded back over yet: an up-gap thins from the top as price comes back
-  down, a down-gap from the bottom (回补打薄). The printed range stays the
-  original gap; a 0.01 gap still gets its 1 px sliver. A fully traded-over gap
-  disappears.
+  down, a down-gap from the bottom (回补打薄). The printed range follows the
+  band — it is the interval still left unfilled; a 0.01 gap still gets its
+  1 px sliver. A fully traded-over gap disappears.
 - **Support / resistance** — classic floor pivots, seven fixed lines from one
   bar: `P=(H+L+C)/3`, `R1=2P−L`, `R2=P+(H−L)`, `R3=H+2(P−L)`, `S1=2P−H`,
   `S2=P−(H−L)`, `S3=L−2(H−P)`. Nothing is averaged over a 20-bar window and no

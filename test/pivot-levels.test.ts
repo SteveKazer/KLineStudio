@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  barClosed, computeSupportResistance, floorPivots, pivotBasis, resolvePivotPeriod,
+  barClosed, computeSupportResistance, coversGrain, floorPivots, grainCandles, pivotBasis, resolvePivotGrain,
   type PivotBasis,
 } from "../demo/support-resistance";
-import { periodFromId, type Candle } from "../demo/data";
+import { customPeriod, periodFromId, type Candle } from "../demo/data";
 
 /** Midnight UTC of an ISO date — how East Money stamps its bars. */
 const at = (iso: string) => Date.parse(`${iso}T00:00:00Z`) / 1000;
@@ -56,7 +56,7 @@ describe("which bar the pivots come from", () => {
   it("takes the previous daily bar during the session", () => {
     const basis = pivotBasis(daily, "day", MORNING)!;
     expect(basis.time).toBe(at("2026-12-03"));
-    expect(basis).toMatchObject({ high: 3673.76, low: 3649.47, close: 3664.02, period: "day" });
+    expect(basis).toMatchObject({ high: 3673.76, low: 3649.47, close: 3664.02, grain: "day" });
   });
 
   it("takes today's bar once it is closed", () => {
@@ -81,14 +81,66 @@ describe("which bar the pivots come from", () => {
     expect(pivotBasis([bar(0, 90, 100, 95)], "day", MORNING)).toBeNull();
   });
 
-  it("scales the basis period to the chart", () => {
-    expect(resolvePivotPeriod(periodFromId("5m"), "auto")).toBe("day");
-    expect(resolvePivotPeriod(periodFromId("1h"), "auto")).toBe("day");
-    expect(resolvePivotPeriod(periodFromId("1d"), "auto")).toBe("day");
-    expect(resolvePivotPeriod(periodFromId("1w"), "auto")).toBe("week");
-    expect(resolvePivotPeriod(periodFromId("1mo"), "auto")).toBe("month");
-    // A pinned basis ignores the chart period — this is the pocket setting.
-    expect(resolvePivotPeriod(periodFromId("1d"), "week")).toBe("week");
+  it("always measures one grain coarser than the chart", () => {
+    expect(resolvePivotGrain(periodFromId("1m"))).toBe("day");
+    expect(resolvePivotGrain(periodFromId("5m"))).toBe("day");
+    expect(resolvePivotGrain(periodFromId("30m"))).toBe("day");
+    expect(resolvePivotGrain(customPeriod(60, "m"))).toBe("day");
+    expect(resolvePivotGrain(periodFromId("1h"))).toBe("day");
+    expect(resolvePivotGrain(periodFromId("4h"))).toBe("day");
+    expect(resolvePivotGrain(periodFromId("1d"))).toBe("week");
+    expect(resolvePivotGrain(periodFromId("5d"))).toBe("month");
+    expect(resolvePivotGrain(periodFromId("1w"))).toBe("month");
+    expect(resolvePivotGrain(periodFromId("3w"))).toBe("quarter");
+    expect(resolvePivotGrain(periodFromId("1mo"))).toBe("quarter");
+    expect(resolvePivotGrain(periodFromId("quarter"))).toBe("year");
+    expect(resolvePivotGrain(periodFromId("half"))).toBe("year");
+    expect(resolvePivotGrain(periodFromId("year"))).toBe("year");
+  });
+});
+
+describe("grouping daily bars into coarser ones", () => {
+  /** Two weeks and a bit of real bars, including a month boundary. */
+  const bars: Candle[] = [
+    bar(at("2026-11-26"), 3497.81, 3455.04, 3476.88, 3470.00),
+    bar(at("2026-11-27"), 3610.72, 3467.41, 3606.49, 3475.00),
+    bar(at("2026-11-30"), 3674.49, 3592.51, 3674.49, 3610.00),
+    bar(at("2026-12-01"), 3667.18, 3640.41, 3653.22, 3660.00),
+    bar(at("2026-12-02"), 3682.58, 3649.23, 3667.76, 3655.00),
+  ];
+
+  it("builds one weekly bar per Monday-starting week", () => {
+    const weeks = grainCandles(bars, "week");
+    expect(weeks.map((c) => c.time)).toEqual([at("2026-11-23"), at("2026-11-30")]);
+    expect(weeks[0]).toMatchObject({ open: 3470, high: 3610.72, low: 3455.04, close: 3606.49 });
+    expect(weeks[1]).toMatchObject({ open: 3610, high: 3682.58, low: 3592.51, close: 3667.76 });
+  });
+
+  it("builds a monthly, a quarterly and a yearly bar", () => {
+    expect(grainCandles(bars, "month").map((c) => c.time)).toEqual([at("2026-11-01"), at("2026-12-01")]);
+    const quarters = grainCandles(bars, "quarter");
+    expect(quarters).toHaveLength(1);
+    expect(quarters[0]).toMatchObject({ time: at("2026-10-01"), high: 3682.58, low: 3455.04, close: 3667.76 });
+    expect(grainCandles(bars, "year").map((c) => c.time)).toEqual([at("2026-01-01")]);
+  });
+
+  it("reads the last completed coarse bar, not the one being formed", () => {
+    // 2026-12-04 sits inside the week of 11-30, which is still moving.
+    expect(pivotBasis(grainCandles(bars, "week"), "week", MORNING)!.time).toBe(at("2026-11-23"));
+    // The monthly bar of December is moving too, so November's is the basis.
+    expect(pivotBasis(grainCandles(bars, "month"), "month", MORNING)!.time).toBe(at("2026-11-01"));
+  });
+
+  it("knows when a series is too short for the grain", () => {
+    // These bars start on 11-26: the previous week, month, quarter and year
+    // all begin earlier, so none of their ranges is complete.
+    expect(coversGrain(bars, "week", MORNING)).toBe(false);
+    expect(coversGrain(bars, "year", MORNING)).toBe(false);
+    const long = [bar(at("2024-06-03"), 3000, 2900, 2950), ...bars];
+    expect(coversGrain(long, "week", MORNING)).toBe(true);
+    expect(coversGrain(long, "quarter", MORNING)).toBe(true);
+    expect(coversGrain(long, "year", MORNING)).toBe(true);
+    expect(coversGrain([], "day", MORNING)).toBe(false);
   });
 });
 
@@ -106,7 +158,7 @@ describe("classic floor pivots", () => {
   });
 
   it("follows the formulas, not the bar count", () => {
-    const p = floorPivots({ high: 110, low: 90, close: 100, time: 0, period: "day" });
+    const p = floorPivots({ high: 110, low: 90, close: 100, time: 0, grain: "day" });
     expect(p.pivot).toBe(100);
     expect(p.r1).toBe(2 * 100 - 90);
     expect(p.r2).toBe(100 + 20);
@@ -140,7 +192,7 @@ describe("classic floor pivots", () => {
 
   it("collapses a one-price bar to one line", () => {
     // Limit up / limit down: H = L = C makes all seven values identical.
-    const flat: PivotBasis = { high: 100, low: 100, close: 100, time: 0, period: "day" };
+    const flat: PivotBasis = { high: 100, low: 100, close: 100, time: 0, grain: "day" };
     const levels = computeSupportResistance(flat, "zh");
     expect(levels).toHaveLength(1);
     expect(levels[0]).toMatchObject({ price: 100, kind: "resistance" });

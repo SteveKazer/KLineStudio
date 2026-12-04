@@ -13,6 +13,7 @@ import { CandlestickSeries, createChart, CrosshairMode, type ChartOptions, type 
 import * as lwcd from "../src";
 import { DrawingManager, isAnchorable, VERSION, type Drawing, type DrawingKind, type DrawingStyle, type MagnetMode, type NewDrawing } from "../src";
 import { ICONS } from "./icons";
+import { toolShape } from "./tool-shapes";
 import { TOOL_GROUPS, type ToolEntry } from "./tool-groups";
 import {
   ADJUST_MODES, customPeriod, periodFromId, PRESET_PERIODS,
@@ -34,8 +35,8 @@ import { applyStyleToDrawings, effectiveStyle, isChannelKind, type StylePatch } 
 import { askConfirm, askText } from "./dialog";
 import { makeLabelFormatter } from "./labels";
 import {
-  SupportResistanceLayer, resolvePivotPeriod,
-  type PivotPeriod, type PivotPeriodChoice,
+  coversGrain, grainCandles, resolvePivotGrain, SupportResistanceLayer,
+  type PivotGrain,
 } from "./support-resistance";
 import { PriceTagLayer, hidesPriceAxisLabel } from "./price-tags";
 import { isDesktopShell } from "./net";
@@ -62,32 +63,9 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: 
   return e;
 };
 
-const PIVOT_CHOICES: PivotPeriodChoice[] = ["auto", "day", "week", "month"];
+const PIVOT_DAY = periodFromId("1d");
 
-function normalizePivotChoice(value: unknown): PivotPeriodChoice {
-  return PIVOT_CHOICES.includes(value as PivotPeriodChoice) ? value as PivotPeriodChoice : "auto";
-}
-
-/**
- * The period a chart already *is*: a daily chart's own bars are daily bars, so
- * the pivot needs no second request. Anything else (5m, 2d, quarterly) has to
- * borrow a bar from another period.
- */
-function nativePivotPeriod(period: PeriodSpec): PivotPeriod | null {
-  if (period.count !== 1) return null;
-  if (period.unit === "d") return "day";
-  if (period.unit === "w") return "week";
-  if (period.unit === "mo") return "month";
-  return null;
-}
-
-const PIVOT_PERIOD_SPECS: Record<PivotPeriod, PeriodSpec> = {
-  day: periodFromId("1d"),
-  week: periodFromId("1w"),
-  month: periodFromId("1mo"),
-};
-
-/** Pivot-period candles already fetched, keyed like the candle cache. */
+/** Pivot-grain candles already fetched, keyed like the candle cache. */
 const pivotBarCache = new Map<string, Candle[]>();
 
 type PaneState = {
@@ -99,8 +77,6 @@ type PaneState = {
   adjust: AdjustMode;
   indicators: IndicatorConfig;
   srOn: boolean;
-  /** Which bar the floor pivots are measured on. */
-  srPeriod: PivotPeriodChoice;
 };
 
 type Pane = {
@@ -117,9 +93,9 @@ type Pane = {
   state: PaneState;
   drawingsBySymbol: Map<string, unknown[]>;
   candles: Candle[];
-  /** Candles of the pivot period, loaded separately when it differs from the chart. */
+  /** Daily candles the pivot grain is grouped from, and the grain itself. */
   srBasis: Candle[];
-  srBasisPeriod: PivotPeriod;
+  srGrain: PivotGrain;
   symbolSelect: HTMLSelectElement;
   periodSelect: HTMLSelectElement;
   customWrap: HTMLElement;
@@ -423,9 +399,17 @@ function openFlyout(btn: HTMLElement, fill: (f: HTMLElement) => void): void {
   flyout.style.top = `${top}px`;
 }
 
-function flyItem(labelText: string, hintText: string, tip: string, onClick: () => void, active = false): HTMLButtonElement {
+function flyItem(
+  labelText: string,
+  hintText: string,
+  tip: string,
+  onClick: () => void,
+  active = false,
+  shape = "",
+): HTMLButtonElement {
   const b = el("button", `fly-item${active ? " active" : ""}`);
   b.append(el("span", "", labelText));
+  if (shape) b.insertAdjacentHTML("beforeend", `<span class="fly-shape">${shape}</span>`);
   if (hintText) b.append(el("span", "hint", hintText));
   b.dataset.tip = tip;
   b.onclick = () => { closeFlyout(); onClick(); };
@@ -677,7 +661,9 @@ function buildRail(): void {
         for (const tool of tools) {
           const name = toolName(lang, tool.title);
           const tip = `${name} · ${placementText(lang, tool.placement)} · ${t(lang, "clickHint")}`;
-          f.append(flyItem(name, placementText(lang, tool.placement), tip, () => arm(tool.kind), activePane?.dm.tool() === tool.kind));
+          // The row's right-hand slot shows what the tool draws; the click
+          // count it used to print lives in the tooltip and the status bar.
+          f.append(flyItem(name, "", tip, () => arm(tool.kind), activePane?.dm.tool() === tool.kind, toolShape(tool.kind)));
         }
       }
     });
@@ -1390,8 +1376,6 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     adjust: ADJUST_MODES.includes(initial?.adjust as AdjustMode) ? initial!.adjust as AdjustMode : "none",
     indicators: normalizeIndicators(initial?.indicators ?? defaultIndicators()),
     srOn: initial?.srOn ?? $<HTMLInputElement>("sr-on").checked,
-    // Floor pivots: R3 R2 R1 P S1 S2 S3, all from one bar (see support-resistance.ts).
-    srPeriod: normalizePivotChoice(initial?.srPeriod ?? $<HTMLSelectElement>("sr-period").value),
   };
   const drawingsBySymbol = new Map<string, unknown[]>();
   if (initial?.drawings?.length) drawingsBySymbol.set(drawingKey(state.symbol, state.period), initial.drawings);
@@ -1453,7 +1437,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   const pane = {
     id: initial?.id ?? `pane-${Date.now().toString(36)}-${panes.length}`,
     root, chartWrap, chart, series, dm, gapOverlay, indicatorLayer, srLayer, priceTags, state, drawingsBySymbol,
-    candles: [] as Candle[], srBasis: [] as Candle[], srBasisPeriod: "day" as PivotPeriod,
+    candles: [] as Candle[], srBasis: [] as Candle[], srGrain: "day" as PivotGrain,
     symbolSelect, periodSelect, customWrap, customNum, customUnit, applyBtn, chartNameEl, chartStar, legendEl, selbar, editor,
   } as unknown as Pane;
 
@@ -1519,42 +1503,44 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     indicatorLayer.update(pane.candles, pane.state.indicators, lang);
   };
   /**
-   * Picks the candles the pivots are measured on. The chart's own array is
-   * reused whenever the basis period *is* the chart period (the common case);
-   * an intraday chart otherwise borrows the daily bar, and a user who asks for
-   * a weekly basis gets last week's bar.
+   * Fetches the daily candles and groups them into the grain the pivots are
+   * measured on (see `resolvePivotGrain`). Only one extra request is needed per
+   * symbol, and a daily chart already holds those bars as its own data.
    */
   pane.loadSrBasis = async () => {
-    const period = resolvePivotPeriod(pane.state.period, pane.state.srPeriod);
-    pane.srBasisPeriod = period;
+    const grain = resolvePivotGrain(pane.state.period);
+    pane.srGrain = grain;
     if (!pane.state.srOn) {
       pane.srBasis = [];
       return;
     }
-    if (period === nativePivotPeriod(pane.state.period)) {
-      pane.srBasis = pane.candles;
+    // A daily chart *is* the daily series: no second request, no round trip.
+    const nativeDaily = pane.state.period.unit === "d" && pane.state.period.count === 1;
+    if (nativeDaily && pane.candles.length) {
+      pane.srBasis = grainCandles(pane.candles, grain);
       return;
     }
-    const spec = PIVOT_PERIOD_SPECS[period];
-    const key = candleCacheKey(pane.state.symbol, spec, pane.state.adjust);
+    const key = candleCacheKey(pane.state.symbol, PIVOT_DAY, pane.state.adjust);
     const cached = pivotBarCache.get(key) ?? readCandleCache()[key];
-    if (cached?.length) {
-      pivotBarCache.set(key, cached);
-      pane.srBasis = cached;
+    // The local cache keeps 400 bars: enough for the day/week/month/quarter
+    // grains, not for a yearly pivot, whose two bars span ~500 sessions. Using
+    // a short series there would measure a year that never existed.
+    if (cached?.length && coversGrain(cached, grain)) {
+      pane.srBasis = grainCandles(cached, grain);
       return;
     }
     try {
-      const loaded = await loadCandlesWithSource(pane.state.symbol, spec, pane.state.adjust, dataSource);
+      const loaded = await loadCandlesWithSource(pane.state.symbol, PIVOT_DAY, pane.state.adjust, dataSource);
       pivotBarCache.set(key, loaded.candles);
-      pane.srBasis = loaded.candles;
+      pane.srBasis = grainCandles(loaded.candles, grain);
     } catch {
       // No basis bar, no honest pivot: an empty pane beats levels measured on
-      // the wrong timeframe.
+      // the wrong timeframe (or, worse, on the previous symbol).
       pane.srBasis = [];
     }
   };
   pane.applySR = () => srLayer.update(
-    pane.candles, pane.srBasis, pane.srBasisPeriod, pane.state.srOn, lang,
+    pane.candles, pane.srBasis, pane.srGrain, pane.state.srOn, lang,
   );
   pane.snapshot = () => ({
     id: pane.id,
@@ -1566,7 +1552,6 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     adjust: pane.state.adjust,
     indicators: pane.state.indicators,
     srOn: pane.state.srOn,
-    srPeriod: pane.state.srPeriod,
     drawings: (() => {
       const list = JSON.parse(dm.exportJSON()) as unknown[];
       pane.drawingsBySymbol.set(drawingKey(pane.state.symbol, pane.state.period), list);
@@ -1707,7 +1692,6 @@ function currentSettings(): WorkbenchSettings {
     gapsOn: $<HTMLInputElement>("gaps-on").checked,
     gapCount: Math.max(1, Math.min(3, Number($<HTMLInputElement>("gap-count").value) || 3)),
     srOn: $<HTMLInputElement>("sr-on").checked,
-    srPeriod: normalizePivotChoice($<HTMLSelectElement>("sr-period").value),
     sidebarCollapsed,
   };
 }
@@ -1723,9 +1707,6 @@ function applySettings(settings: WorkbenchSettings | undefined): void {
   $<HTMLInputElement>("gaps-on").checked = settings.gapsOn !== false;
   $<HTMLInputElement>("gap-count").value = String(Math.max(1, Math.min(3, settings.gapCount || 3)));
   $<HTMLInputElement>("sr-on").checked = settings.srOn !== false;
-  // Snapshots written before this setting existed keep the default (weekly),
-  // which is the basis the pocket terminals use.
-  if (settings.srPeriod) $<HTMLSelectElement>("sr-period").value = normalizePivotChoice(settings.srPeriod);
 }
 
 function buildSnapshot(): WorkspaceSnapshot {
@@ -2391,21 +2372,17 @@ function wireShell(): void {
   gapCountInput.onchange = applyGaps;
 
   const srToggle = $<HTMLInputElement>("sr-on");
-  const srPeriodSelect = $<HTMLSelectElement>("sr-period");
   const applySR = async () => {
-    // Seven fixed pivot lines from one bar — there is no per-side count to
-    // configure any more. Switching the basis on an intraday chart needs that
-    // bar first, so this goes through the same loader as a symbol change.
+    // Seven fixed pivot lines from one bar; which bar that is follows the chart
+    // period, so there is nothing else to configure.
     for (const p of panes) {
       p.state.srOn = srToggle.checked;
-      p.state.srPeriod = normalizePivotChoice(srPeriodSelect.value);
       await p.loadSrBasis();
       p.applySR();
     }
     scheduleSave();
   };
   srToggle.onchange = () => void applySR();
-  srPeriodSelect.onchange = () => void applySR();
 
   const invertBtn = $("invert");
   invertBtn.onclick = () => {

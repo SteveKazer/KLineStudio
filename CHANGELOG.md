@@ -2,6 +2,55 @@
 
 ## Unreleased
 
+### Changed (fork, round 10)
+
+- **The seven pivot lines finally stand apart on every period.** Each level is a
+  multiple of the measured bar's range, so the set is always about two ranges
+  wide: measuring a chart with its *own* bar squeezes the seven lines into a
+  band — a monthly chart measured on one month is a hairline on a chart that
+  spans years. The measured bar is now one grain coarser than the chart:
+  minutes and hours use the previous trading day, daily uses the previous week,
+  weekly the previous month, monthly the previous quarter, quarterly /
+  half-year / yearly the previous whole year (`resolvePivotGrain`). Coarse bars
+  are grouped from the daily series (`grainCandles`), so one extra request per
+  symbol serves every grain, and a daily chart needs none at all.
+- The **pivot basis dropdown is gone** (top bar, snapshot, settings). The grain
+  now follows the chart, which is the one arrangement that cannot be put into a
+  contradictory state — the old pinning let a monthly chart measure a single
+  month, which is exactly how the lines ended up on top of each other.
+- `barClosed` floors the bar's timestamp to its own bucket before comparing, so
+  the "is this bar finished" answer no longer depends on which day the upstream
+  API stamps its weekly / monthly bars on.
+- **Tool menu rows show what each tool draws.** The right-hand column used to
+  print "2 次点击"; every one of the 85 tools now carries a 44x24 diagram of its
+  own geometry (`demo/tool-shapes.ts`) — a ray only runs right, an extended line
+  both ways, a pitchfork shares one origin, a fib retracement only has levels.
+  The click count moved to the tooltip and the status bar.
+- **Gap bands are thinner**: the fill went from 22% to 9% opacity (7% in the
+  light theme) and the label from #cdd2d8 to #b6bcc4. A 12-point gap on a daily
+  chart is a wide rectangle; at 22% it read as a grey block sitting on the
+  candles.
+
+### Fixed (fork, round 10)
+
+- **WebDAV is no longer blocked by CORS.** A webview `fetch` cannot call a
+  WebDAV server: `PROPFIND` and `PUT` with an `Authorization` header need a
+  preflight the server refuses, so the dialog reported "服务器没有允许浏览器跨域"
+  and there was no way forward. WebDAV now goes through a new
+  `kline_http_request` Tauri command (any method, any headers, optional body,
+  header-name/value validated, http(s) only); `npm run demo` additionally relays
+  the same request through its own origin (`/__webdav?url=…`), so the browser
+  tab works too. The "no network" and "CORS" failures are now told apart.
+- The README still advertised the removed **Close line** button; the paragraph
+  is gone, along with the axis value tag it described.
+
+### Tests (fork, round 10)
+
+- `resolvePivotGrain` for all 20 preset periods, `grainCandles` for week /
+  month / quarter / year buckets (including a month boundary), the "last closed
+  coarse bar" rule, and `coversGrain` refusing a series too short for a yearly
+  pivot. 371 unit tests in total.
+
 ### Fixed (fork, round 7)
 
 - **The support/resistance lines no longer sit on top of each other.** The levels

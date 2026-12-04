@@ -23,6 +23,10 @@ export type HttpText = {
 
 export type HttpGet = (url: string, referer?: string) => Promise<HttpText>;
 
+/** What a round trip needs beyond "fetch this URL". */
+export type HttpRequestInit = { method?: string; headers?: Record<string, string>; body?: string };
+export type HttpRequest = (url: string, init?: HttpRequestInit) => Promise<HttpText>;
+
 type Invoker = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 type ShellHost = { __TAURI__?: { core?: { invoke?: Invoker } } };
 
@@ -82,3 +86,38 @@ export function resolveTransport(host: ShellHost = globalThis as ShellHost): Htt
 }
 
 export const httpGet: HttpGet = resolveTransport();
+
+/**
+ * WebDAV needs methods and headers `fetchText` never sends: PROPFIND, PUT, an
+ * `Authorization` header and a JSON body. Both paths are offered so the same
+ * settings dialog works in the shell and in a browser tab.
+ */
+export const fetchRequest: HttpRequest = async (url, init = {}) => {
+  const res = await fetch(url, {
+    method: init.method ?? "GET",
+    headers: init.headers,
+    body: init.body,
+  });
+  const body = await res.text();
+  return textResponse(res.status, body);
+};
+
+/** Same request, issued by Rust: no preflight, no CORS, no refused response. */
+export function bridgedRequest(invoke: Invoker): HttpRequest {
+  return async (url, init = {}) => {
+    const answer = await invoke("kline_http_request", {
+      url,
+      method: init.method ?? "GET",
+      headers: init.headers ?? {},
+      body: init.body ?? null,
+    }) as { status?: number; statusText?: string; body?: string } | null | undefined;
+    return textResponse(Number(answer?.status ?? 0), String(answer?.body ?? ""));
+  };
+}
+
+export function resolveRequest(host: ShellHost = globalThis as ShellHost): HttpRequest {
+  const invoke = desktopInvoker(host);
+  return invoke ? bridgedRequest(invoke) : fetchRequest;
+}
+
+export const httpRequest: HttpRequest = resolveRequest();

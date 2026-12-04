@@ -100,17 +100,25 @@ volume-based tools, shapes, text and notes). List: [docs/TOOLS.md](docs/TOOLS.md
 > blank.
 >
 > **Support / resistance:** classic floor pivots — seven fixed lines from one
-> bar, the last *completed* bar of the pivot period
+> bar, the last *completed* bar of the pivot grain
 > (`demo/support-resistance.ts`): `P=(H+L+C)/3`, `R1=2P−L`, `R2=P+(H−L)`,
 > `R3=H+2(P−L)`, `S1=2P−H`, `S2=P−(H−L)`, `S3=L−2(H−P)`. Nothing is averaged
-> over a 20- or 30-bar window and no swing points are searched. The bar still
-> forming is never an input, so an intraday chart measures the previous day and
-> a daily chart its previous completed bar; the selector beside the switch pins
-> the basis to daily / weekly / monthly. The pocket terminals run a **weekly**
-> basis — last week's H 3610.72 / L 3455.04 / C 3606.49 gives their pivot
-> 3557.42 for 2026-12-04, where a daily basis gives 3662.42. Labels are plain
-> text just above their line, no box and no border; a label that would cover a
-> stroke is skipped rather than drawn on top of it.
+> over a 20- or 30-bar window and no swing points are searched.
+>
+> The grain is always **one step coarser than the chart**, and that is the
+> whole trick: every level is a multiple of the measured bar's range, so seven
+> lines are always about two ranges wide. Measure a 5-minute chart on the
+> previous 5-minute bar and they collapse into a hairline; measure a monthly
+> chart on the previous month and they collapse the same way, because a single
+> month is nothing on a chart that spans years — that is what "the lines sit on
+> top of each other" was. So minutes and hours measure the previous trading
+> day, a daily chart the previous week, a weekly chart the previous month, a
+> monthly chart the previous quarter, and a quarterly / half-year / yearly
+> chart the previous whole year. There is no basis selector: the grain follows
+> the chart, the only setting that cannot be put into a contradictory state.
+> The bar still forming is never an input. Labels are plain text just above
+> their line, no box and no border; a label that would cover a stroke is
+> skipped rather than drawn on top of it.
 >
 > **Why the desktop build fetches from Rust:** neither East Money's `push2*`
 > hosts nor `qt.gtimg.cn` send `Access-Control-Allow-Origin`, so a webview
@@ -123,8 +131,21 @@ volume-based tools, shapes, text and notes). List: [docs/TOOLS.md](docs/TOOLS.md
 > 1/5/15/30/60-minute bars, grouped locally for other counts), then to the
 > cached candles, and the status bar says which one answered.
 >
-> The last-close price line is off by default; the top-bar **Close line**
-> button turns it on for every pane. The drawing selection bar appears only
+> **Why WebDAV sync works at all:** the same command was also needed for the
+> workspace sync. A browser refuses to hand a cross-origin `PROPFIND` / `PUT`
+> answer to the page unless the server sends `Access-Control-Allow-Origin`, and
+> WebDAV servers (Nextcloud, 坚果云, Synology) never do — the settings dialog used
+> to report that refusal and stop there. `kline_http_request` now issues any
+> method with any headers from Rust, so the shell has no preflight and no CORS;
+> while `npm run demo` is serving, the same request is relayed through the dev
+> server's own origin (`/__webdav?url=…`) so the browser tab works too. A
+> static page has no backend, and there the refusal is still reported honestly.
+>
+> There is no close / open price line and no axis value tag: the price scale
+> already prints the price under the crosshair, and the line only added clutter
+> on top of the candles.
+>
+> The drawing selection bar appears only
 > after you explicitly click a line with the cursor tool, not after placement;
 > a near miss is ignored, deleting/hiding the line or switching symbol/pane
 > clears the toolbar, and the right-click menu marks **Delete** in red.

@@ -3,7 +3,7 @@
  * floor pivots (轴心点 / 枢轴点).
  *
  * Seven fixed lines come out of one single bar — the last *completed* bar of
- * the pivot period:
+ * the pivot grain:
  *
  *     P  = (H + L + C) / 3
  *     R1 = 2P - L          S1 = 2P - H
@@ -14,12 +14,30 @@
  * 20-bar range is a weighted mean of two months of prices, which is why the old
  * pane printed a pivot ~100 points away from the terminal's.
  *
- * The bar being formed right now is not an input — "当天还没收盘的 K 不算".
- * On a daily chart during the session that means yesterday's finished bar; on a
- * weekly basis (what the pocket app is set to) it means last week's H/L/C.
- * Checked against the app on 2026-12-04: the previous week (11-24..11-28) has
- * H 3610.72 / L 3455.04 / C 3606.49, which gives exactly the numbers on its
- * chart — P 3557.42, R1 3659.79, R2 3713.10, R3 3815.47, S1 3504.11.
+ * ── Which bar, on which chart ────────────────────────────────────────────────
+ * Every level is a multiple of the measured bar's range, so the whole set is
+ * always about two ranges wide. Measure a 5-minute chart on the previous
+ * *5-minute* bar and the seven lines collapse into a 1-pixel hairline; measure
+ * a monthly chart on the previous *month* and they collapse the same way,
+ * because a single month is nothing on a chart that spans years. That is what
+ * "the lines sit on top of each other" was.
+ *
+ * So each chart is measured one grain **up** — never its own bar:
+ *
+ *     1/2/3/5/10/15/20/30m, 1-4h, any custom minute/hour  ->  day
+ *     1d  (and 2-5d)                                       ->  week / month
+ *     1w  (2-3w)                                           ->  month / quarter
+ *     1mo / 2mo                                            ->  quarter
+ *     quarter (3mo) / half (6mo) / year                    ->  year
+ *
+ * One grain up is what keeps the set readable: on a daily chart the levels are
+ * spread over a week, on a weekly chart over a month, on a yearly chart over a
+ * year. The last bar of *that* grain is used, and the bar being formed right
+ * now is not an input — "当天还没收盘的 K 不算".
+ *
+ * There is no "measure on the daily bar / weekly bar / monthly bar" switch any
+ * more: the grain follows the chart, which is the only setting that cannot be
+ * put into a contradictory state.
  */
 import { LineStyle, type IChartApi, type ISeriesApi, type IPriceLine } from "lightweight-charts";
 import type { Candle, PeriodSpec } from "./data";
@@ -29,44 +47,136 @@ import { formatValue } from "./legend";
 export type SRKind = "resistance" | "support" | "pivot";
 export type SRLevel = { price: number; kind: SRKind; label: string; n: number };
 
-/** The bar the pivots are measured on. */
-export type PivotPeriod = "day" | "week" | "month";
-/**
- * `auto` follows the chart: an intraday chart measures the previous *day*,
- * anything daily or longer measures its own bar. The pocket app instead keeps
- * a fixed weekly basis, which is why this is a setting rather than a rule.
- */
-export type PivotPeriodChoice = "auto" | PivotPeriod;
+/** The grain the measured bar belongs to. */
+export type PivotGrain = "day" | "week" | "month" | "quarter" | "year";
 
-export function resolvePivotPeriod(period: PeriodSpec, choice: PivotPeriodChoice = "auto"): PivotPeriod {
-  if (choice !== "auto") return choice;
-  if (period.unit === "w") return "week";
-  if (period.unit === "mo") return "month";
-  return "day";
+const DAY = 86400;
+
+export function resolvePivotGrain(period: PeriodSpec): PivotGrain {
+  switch (period.unit) {
+    case "m":
+    case "h":
+      return "day";
+    case "d":
+      return period.count <= 1 ? "week" : "month";
+    case "w":
+      return period.count <= 1 ? "month" : "quarter";
+    default:
+      // Monthly charts measure the previous quarter; a quarterly chart and
+      // everything longer measure the previous whole year.
+      return period.count < 3 ? "quarter" : "year";
+  }
 }
 
-/** 15:00 UTC+8, in seconds after the bar's opening timestamp. */
+/** Start of the grain bucket `time` falls in, floored in UTC. */
+export function grainStart(time: number, grain: PivotGrain): number {
+  const d = new Date(time * 1000);
+  const y = d.getUTCFullYear();
+  const m = d.getUTCMonth();
+  if (grain === "day") return Date.UTC(y, m, d.getUTCDate()) / 1000;
+  if (grain === "week") {
+    // Monday-based, like every trading calendar.
+    const back = (d.getUTCDay() + 6) % 7;
+    return Date.UTC(y, m, d.getUTCDate() - back) / 1000;
+  }
+  if (grain === "month") return Date.UTC(y, m, 1) / 1000;
+  if (grain === "quarter") return Date.UTC(y, m - (m % 3), 1) / 1000;
+  return Date.UTC(y, 0, 1) / 1000;
+}
+
+/** Start of the bucket right after the one that starts at `start`. */
+function grainNext(start: number, grain: PivotGrain): number {
+  const d = new Date(start * 1000);
+  if (grain === "day") return start + DAY;
+  if (grain === "week") return start + 7 * DAY;
+  const y = d.getUTCFullYear();
+  const m = d.getUTCMonth();
+  if (grain === "month") return Date.UTC(y, m + 1, 1) / 1000;
+  if (grain === "quarter") return Date.UTC(y, m + 3, 1) / 1000;
+  return Date.UTC(y + 1, 0, 1) / 1000;
+}
+
+/** 15:00 UTC+8, in seconds after midnight UTC of the bar's date. */
 const SESSION_CLOSE = 7 * 3600;
 
-/** Last moment of the month a bar opens in, at the same 15:00 close. */
-function monthClose(time: number): number {
-  const d = new Date(time * 1000);
-  const nextMonth = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) / 1000;
-  return nextMonth - 86400 + SESSION_CLOSE;
+/**
+ * The moment a bucket stops changing: 15:00 Beijing on the last trading day of
+ * the bucket. A week's last trading day is Friday, a month's is the last
+ * calendar day, a quarter's and a year's are likewise. Using the *floored*
+ * bucket start rather than the bar's own stamp means this works no matter
+ * which day the upstream API stamps its weekly / monthly bars on.
+ */
+export function bucketClose(start: number, grain: PivotGrain): number {
+  const tail = grain === "day" ? 1 : grain === "week" ? 3 : 1;
+  return grainNext(start, grain) - tail * DAY + SESSION_CLOSE;
+}
+
+/** Whether the bucket that `time` falls in has stopped changing. */
+export function barClosed(time: number, grain: PivotGrain, now: number): boolean {
+  return now >= bucketClose(grainStart(time, grain), grain);
 }
 
 /**
- * Whether the bar that opened at `time` has stopped changing. Only the newest
- * bar can still be forming, and only the newest bar needs this test.
+ * Coarser bars built from daily ones: week / month / quarter / year candles
+ * with the bucket's first day as their timestamp, the first open, the extreme
+ * high and low, the last close and the summed volume.
  */
-export function barClosed(time: number, period: PivotPeriod, now: number): boolean {
-  if (period === "month") return now >= monthClose(time);
-  const span = period === "week" ? 4 * 86400 : 0;
-  return now >= time + span + SESSION_CLOSE;
+export function grainCandles(daily: Candle[], grain: PivotGrain): Candle[] {
+  if (grain === "day") return daily;
+  const out: Candle[] = [];
+  let bucket = Number.NaN;
+  let open = 0;
+  let high = 0;
+  let low = 0;
+  let close = 0;
+  let volume = 0;
+  const flush = (): void => {
+    if (!Number.isFinite(bucket)) return;
+    const candle: Candle = { time: bucket as Candle["time"], open, high, low, close };
+    if (volume) candle.volume = volume;
+    out.push(candle);
+  };
+  for (const bar of daily) {
+    const time = Number(bar.time);
+    const o = Number(bar.open);
+    const h = Number(bar.high);
+    const l = Number(bar.low);
+    const c = Number(bar.close);
+    if (![time, o, h, l, c].every(Number.isFinite) || h < l) continue;
+    const start = grainStart(time, grain);
+    if (start !== bucket) {
+      flush();
+      bucket = start;
+      open = o;
+      high = h;
+      low = l;
+      close = c;
+      volume = Number(bar.volume) || 0;
+    } else {
+      high = Math.max(high, h);
+      low = Math.min(low, l);
+      close = c;
+      volume += Number(bar.volume) || 0;
+    }
+  }
+  flush();
+  return out;
 }
 
-/** High, low and close of the bar the pivots come from. */
-export type PivotBasis = { high: number; low: number; close: number; time: number; period: PivotPeriod };
+/**
+ * Whether a daily series reaches back far enough to measure the previous
+ * bucket of `grain` completely. A 400-bar cache covers the week, month and
+ * quarter grains; a yearly pivot needs about 500 sessions, and measuring it on
+ * a shorter series would report a high and low the year never had.
+ */
+export function coversGrain(daily: Candle[], grain: PivotGrain, now = Date.now() / 1000): boolean {
+  const first = Number(daily[0]?.time);
+  if (!Number.isFinite(first)) return false;
+  const previous = grainStart(grainStart(now, grain) - DAY, grain);
+  return first <= previous;
+}
+
+/** High, low and close of the bar the pivots come from. */export type PivotBasis = { high: number; low: number; close: number; time: number; grain: PivotGrain };
 
 /**
  * The last finished bar. Walking backwards rather than assuming `length - 2`
@@ -75,7 +185,7 @@ export type PivotBasis = { high: number; low: number; close: number; time: numbe
  */
 export function pivotBasis(
   candles: Candle[],
-  period: PivotPeriod = "day",
+  grain: PivotGrain = "day",
   now = Date.now() / 1000,
 ): PivotBasis | null {
   for (let i = candles.length - 1; i >= 0; i--) {
@@ -85,8 +195,8 @@ export function pivotBasis(
     const low = Number(bar.low);
     const close = Number(bar.close);
     if (!Number.isFinite(time) || ![high, low, close].every(Number.isFinite) || high < low) continue;
-    if (i === candles.length - 1 && !barClosed(time, period, now)) continue;
-    return { high, low, close, time, period };
+    if (i === candles.length - 1 && !barClosed(time, grain, now)) continue;
+    return { high, low, close, time, grain };
   }
   return null;
 }
@@ -189,18 +299,17 @@ export class SupportResistanceLayer {
   }
 
   /**
-   * `basisBars` are the candles of the pivot period — the same array as
-   * `candles` when the chart period already is that period — and `period` says
-   * which bar of them to measure. An empty `basisBars` means the basis data
-   * could not be loaded; drawing nothing beats drawing a pivot from the wrong
-   * timeframe.
+   * `basisBars` are the candles of the pivot grain (already grouped by
+   * `grainCandles`) and `grain` says which bar of them to measure. An empty
+   * `basisBars` means the basis data could not be loaded; drawing nothing beats
+   * drawing a pivot from the wrong timeframe.
    */
-  update(candles: Candle[], basisBars: Candle[], period: PivotPeriod, visible: boolean, lang: Lang): void {
+  update(candles: Candle[], basisBars: Candle[], grain: PivotGrain, visible: boolean, lang: Lang): void {
     this.clear();
     if (!visible || !candles.length || !basisBars.length) return;
     const last = Number(candles[candles.length - 1]?.close);
     this.ref = Number.isFinite(last) ? last : 0;
-    const basis = pivotBasis(basisBars, period);
+    const basis = pivotBasis(basisBars, grain);
     if (!basis) return;
     this.levels = computeSupportResistance(basis, lang);
     for (const level of this.levels) {

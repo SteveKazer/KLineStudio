@@ -40,8 +40,8 @@
   --chart-border: #2e2e2e;
   --crosshair: #9598a1;
   --crosshair-label: #363a45;
-  --gap-fill: rgba(222, 227, 234, .22);
-  --gap-label: #cdd2d8;
+  --gap-fill: rgba(222, 227, 234, .09);
+  --gap-label: #b6bcc4;
   --sr-res: #ff8a8a;
   --sr-sup: #63d6b2;
   --sr-pivot: #b9bec7;
@@ -85,8 +85,8 @@ html[data-theme="light"] {
   --chart-border: #d7dae0;
   --crosshair: #75869c;
   --crosshair-label: #75869c;
-  --gap-fill: rgba(92, 100, 116, .15);
-  --gap-label: #4a4f58;
+  --gap-fill: rgba(92, 100, 116, .07);
+  --gap-label: #5b6270;
   --sr-res: #d92b3a;
   --sr-sup: #07805f;
   --sr-pivot: #646a78;
@@ -260,6 +260,10 @@ body.group-drag-active, body.group-drag-active * { cursor: grabbing !important; 
 .fly-item.danger:hover { background: rgba(255, 77, 79, .16); }
 .fly-item.danger .hint { color: #ff4d4f; }
 .fly-item .hint { margin-left: auto; font-size: 11px; color: var(--muted); }
+/* Tool rows: name on the left, a 44 x 24 diagram of what the tool draws on the
+ * right. The slot is fixed so every glyph starts on the same x. */
+.fly-shape { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 24px; color: var(--text); opacity: .66; flex: none; }
+.fly-item:hover .fly-shape, .fly-item.active .fly-shape { opacity: 1; color: var(--accent); }
 #context-menu { position: fixed; z-index: 40; min-width: 140px; padding: 4px 0; background: var(--menu); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px var(--shadow); }
 #context-menu .fly-item { height: 30px; }
 #watch-menu { position: fixed; z-index: 60; min-width: 186px; padding: 4px 0; background: var(--menu); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 10px 30px var(--shadow); }

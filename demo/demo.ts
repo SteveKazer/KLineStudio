@@ -52,7 +52,7 @@ import {
 import {
   clearLocalWorkspace, downloadSnapshot, loadLocalWorkspace, loadWebDavConfig, parseSnapshot,
   saveLocalWorkspace, saveWebDavConfig, webDavGet, webDavPut, webDavTest,
-  type PaneSnapshot, type WorkbenchSettings, type WorkspaceSnapshot,
+  type PaneSnapshot, type WebDavConfig, type WorkbenchSettings, type WorkspaceSnapshot,
 } from "./storage";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -142,12 +142,14 @@ type Prefs = {
   theme: ThemeMode;
   /** Hover tooltips on the rail / toolbar. */
   tooltips: boolean;
+  /** Check GitHub for a newer desktop release on launch. Default off. */
+  autoUpdate: boolean;
 };
 
 function loadPrefs(): Prefs {
   const fallback: Prefs = {
     keyboard: true, periodSync: false, sidebarCollapsed: false,
-    collapsedGroups: [], theme: "system", tooltips: true,
+    collapsedGroups: [], theme: "dark", tooltips: true, autoUpdate: false,
   };
   try {
     const raw = localStorage.getItem(PREFS_KEY);
@@ -160,8 +162,13 @@ function loadPrefs(): Prefs {
       collapsedGroups: Array.isArray(parsed.collapsedGroups)
         ? parsed.collapsedGroups.filter((id): id is string => typeof id === "string")
         : [],
-      theme: parsed.theme === "light" || parsed.theme === "dark" ? parsed.theme : "system",
+      // Dark is the default face of the app. Snapshots saved before this
+      // default existed recorded "system", which resolved to a light window on
+      // most desktops; those read as dark too — anyone who actually wants
+      // 跟随系统 picks it again and it is kept from then on.
+      theme: parsed.theme === "light" ? "light" : "dark",
       tooltips: parsed.tooltips !== false,
+      autoUpdate: parsed.autoUpdate === true,
     };
   } catch {
     return fallback;
@@ -246,6 +253,7 @@ function scheduleSave(): void {
   saveTimer = window.setTimeout(() => {
     if (restoring || resetting) return;
     saveLocalWorkspace(buildSnapshot());
+    autoSyncDav();
   }, 350);
 }
 
@@ -253,6 +261,40 @@ function saveNow(): void {
   if (restoring || resetting) return;
   window.clearTimeout(saveTimer);
   saveLocalWorkspace(buildSnapshot());
+  autoSyncDav();
+}
+
+/* ── WebDAV auto sync ─────────────────────────────────────────────────────────
+ * Off by default: the toggle in the settings only pushes the workspace to the
+ * user's own drive after changes, and says when it last succeeded. A failed
+ * push never blocks the local save. */
+let davSyncTimer = 0;
+let davSyncRunning = false;
+
+function autoSyncDav(): void {
+  const cfg = loadWebDavConfig();
+  if (!cfg.auto || !cfg.url.trim() || !cfg.path.trim()) return;
+  window.clearTimeout(davSyncTimer);
+  davSyncTimer = window.setTimeout(() => {
+    if (davSyncRunning) return;
+    davSyncRunning = true;
+    webDavPut(cfg, buildSnapshot())
+      .then(() => {
+        davSyncRunning = false;
+        const box = $("dav-sync-status");
+        if (box) {
+          box.hidden = false;
+          box.className = "dav-status ok";
+          box.textContent = t(lang, "webdavAutoSynced", {
+            time: new Date().toLocaleTimeString(lang === "zh" ? "zh-CN" : "en-US"),
+          });
+        }
+      })
+      .catch((err) => {
+        davSyncRunning = false;
+        flash(t(lang, "webdavAutoSyncFailed", { msg: (err as Error).message }));
+      });
+  }, 2500);
 }
 
 function adjustName(mode: AdjustMode): string {
@@ -660,7 +702,9 @@ function buildRail(): void {
         f.append(el("div", "fly-head", lang === "zh" ? sectionName(lang, s.header ?? g.title) : s.header ?? titleText));
         for (const tool of tools) {
           const name = toolName(lang, tool.title);
-          const tip = `${name} · ${placementText(lang, tool.placement)} · ${t(lang, "clickHint")}`;
+          // The click count is the part the user asked to see again: keep it
+          // bold at the front of the right-hand hover tooltip.
+          const tip = `${name} · <b>${placementText(lang, tool.placement)}</b> · ${t(lang, "clickHint")}`;
           // The row's right-hand slot shows what the tool draws; the click
           // count it used to print lives in the tooltip and the status bar.
           f.append(flyItem(name, "", tip, () => arm(tool.kind), activePane?.dm.tool() === tool.kind, toolShape(tool.kind)));
@@ -2258,6 +2302,77 @@ function wireShell(): void {
   $("github").innerHTML = `${ICONS.github} GitHub`;
   $("contact").setAttribute("href", "https://github.com/SteveKazer/KLineStudio/issues");
 
+  /* ── 检测更新 ───────────────────────────────────────────────────────────────
+   * The desktop release workflow publishes every build under a `desktop-vX.Y.Z`
+   * tag, so the newest release tag IS the newest version. Manual check is a
+   * button; auto update (off by default) runs the same check once per launch. */
+  const RELEASES_URL = "https://api.github.com/repos/SteveKazer/KLineStudio/releases/latest";
+  type ReleaseInfo = { version: string; url: string };
+
+  async function fetchLatestDesktopRelease(): Promise<ReleaseInfo | null> {
+    const res = await fetch(RELEASES_URL, { headers: { Accept: "application/vnd.github+json" } });
+    if (res.status === 404) return null; // no release published yet
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const body = await res.json() as { tag_name?: unknown; html_url?: unknown };
+    const match = /^desktop-v(\d[\w.]*)$/i.exec(String(body.tag_name ?? "").trim());
+    if (!match) return null;
+    return { version: match[1], url: String(body.html_url ?? "https://github.com/SteveKazer/KLineStudio/releases") };
+  }
+
+  function isNewerVersion(remote: string, current: string): boolean {
+    const parts = (src: string): number[] => src.split(/[.\-+_]/).map((n) => Number.parseInt(n, 10) || 0);
+    const a = parts(remote);
+    const b = parts(current);
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      const diff = (a[i] ?? 0) - (b[i] ?? 0);
+      if (diff) return diff > 0;
+    }
+    return false;
+  }
+
+  const updateStatus = $("update-status");
+  const reportUpdate = (ok: boolean, text: string): void => {
+    updateStatus.hidden = false;
+    updateStatus.className = `dav-status ${ok ? "ok" : "err"}`;
+    updateStatus.textContent = text;
+  };
+
+  async function checkForUpdates(notifyWhenCurrent: boolean): Promise<void> {
+    reportUpdate(true, t(lang, "updateChecking"));
+    try {
+      const release = await fetchLatestDesktopRelease();
+      if (!release) {
+        if (notifyWhenCurrent) reportUpdate(false, t(lang, "updateNone"));
+        return;
+      }
+      if (!isNewerVersion(release.version, VERSION)) {
+        if (notifyWhenCurrent) reportUpdate(true, t(lang, "updateLatest", { v: VERSION }));
+        return;
+      }
+      const link = document.createElement("a");
+      link.href = release.url;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = t(lang, "updateFound", { v: release.version });
+      updateStatus.hidden = false;
+      updateStatus.className = "dav-status ok";
+      updateStatus.replaceChildren(link);
+      flash(t(lang, "updateFound", { v: release.version }));
+    } catch (err) {
+      reportUpdate(false, t(lang, "updateFailed", { msg: (err as Error).message }));
+    }
+  }
+
+  $("check-update").onclick = () => void checkForUpdates(true);
+  const autoUpdateBox = $<HTMLInputElement>("auto-update");
+  autoUpdateBox.checked = prefs.autoUpdate === true;
+  autoUpdateBox.onchange = () => {
+    prefs.autoUpdate = autoUpdateBox.checked;
+    savePrefs();
+    flash(t(lang, autoUpdateBox.checked ? "autoUpdateOn" : "autoUpdateOff"));
+  };
+  if (prefs.autoUpdate) window.setTimeout(() => void checkForUpdates(false), 8000);
+
   const settingsDialog = $<HTMLDialogElement>("settings-dialog");
   const navItems = Array.from(settingsDialog.querySelectorAll<HTMLButtonElement>(".nav-item"));
   const settingsPanes = Array.from(settingsDialog.querySelectorAll<HTMLElement>(".settings-pane"));
@@ -2506,7 +2621,7 @@ function wireWebDav(): void {
   const path = $<HTMLInputElement>("dav-path");
   const user = $<HTMLInputElement>("dav-user");
   const password = $<HTMLInputElement>("dav-password");
-  const config = () => ({ url: url.value.trim(), path: path.value.trim(), user: user.value, password: password.value });
+  const config = (): WebDavConfig => ({ url: url.value.trim(), path: path.value.trim(), user: user.value, password: password.value, auto: loadWebDavConfig().auto === true });
 
   /** The test result stays next to the buttons, and is repeated in the status
    *  bar so it is visible even when the dialog is tall. */
@@ -2547,8 +2662,19 @@ function wireWebDav(): void {
   $("dav-upload").onclick = async () => {
     const cfg = config();
     saveWebDavConfig(cfg);
-    try { await webDavPut(cfg, buildSnapshot()); $<HTMLDialogElement>("settings-dialog").close(); flash(t(lang, "webdavSaved")); }
-    catch (err) { flash(t(lang, "webdavFailed", { msg: (err as Error).message })); }
+    const box = $("dav-status");
+    box.hidden = false;
+    box.className = "dav-status";
+    box.textContent = t(lang, "webdavUploading");
+    try {
+      const res = await webDavPut(cfg, buildSnapshot());
+      // Say where the file went: "上传没用" usually meant the server took the
+      // file somewhere the user was not looking.
+      report(true, t(lang, "webdavUploaded", { url: res.url, status: String(res.status) }));
+      $<HTMLDialogElement>("settings-dialog").close();
+    } catch (err) {
+      report(false, t(lang, "webdavFailed", { msg: (err as Error).message }));
+    }
   };
   $("dav-download").onclick = async () => {
     const cfg = config();
@@ -2557,6 +2683,27 @@ function wireWebDav(): void {
     try { restoreSnapshot(await webDavGet(cfg)); $<HTMLDialogElement>("settings-dialog").close(); flash(t(lang, "webdavLoaded")); }
     catch (err) { flash(t(lang, "webdavFailed", { msg: (err as Error).message })); }
   };
+
+  // 自动同步: off until the user turns it on, and it needs a full config first.
+  const autoBox = $<HTMLInputElement>("dav-auto");
+  const syncStatus = $("dav-sync-status");
+  const refreshAuto = (): void => {
+    autoBox.checked = loadWebDavConfig().auto === true;
+  };
+  refreshAuto();
+  autoBox.onchange = () => {
+    const cfg = config();
+    cfg.auto = autoBox.checked;
+    saveWebDavConfig(cfg);
+    if (autoBox.checked && (!cfg.url.trim() || !cfg.path.trim())) {
+      report(false, t(lang, "webdavMissing"));
+      autoBox.checked = false;
+      saveWebDavConfig({ ...cfg, auto: false });
+      return;
+    }
+    flash(t(lang, autoBox.checked ? "webdavAutoOn" : "webdavAutoOff"));
+  };
+  syncStatus.textContent = "";
 }
 
 /** Frameless Electron window: the page draws its own title bar and buttons. */

@@ -179,11 +179,24 @@
             <button id="dav-upload" class="btn" type="button"></button>
             <button id="dav-download" class="btn" type="button"></button>
           </div>
+          <div class="data-row dav-auto-row">
+            <label class="btn"><input type="checkbox" id="dav-auto" /><span data-i18n="webdavAuto"></span></label>
+          </div>
+          <p id="dav-sync-status" class="dav-status" hidden></p>
         </section>
 
         <section class="settings-pane" data-pane="about" hidden>
           <h3 data-i18n="settingsAbout"></h3>
           <div class="setting-links"><a id="github" target="_blank" rel="noopener" data-i18n-title="titleGithub">GitHub</a><a id="contact" target="_blank" rel="noopener" data-i18n-title="titleContact"><span data-i18n="contact"></span></a><span id="version" class="badge"></span></div>
+          <div class="about-update">
+            <div class="dialog-actions">
+              <button id="check-update" class="btn" type="button" data-i18n="checkUpdate"></button>
+            </div>
+            <p id="update-status" class="dav-status" hidden></p>
+            <div class="data-row">
+              <label class="btn"><input type="checkbox" id="auto-update" /><span data-i18n="autoUpdate"></span></label>
+            </div>
+          </div>
         </section>
       </div>
     </div>

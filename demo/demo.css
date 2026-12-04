@@ -40,8 +40,10 @@
   --chart-border: #2e2e2e;
   --crosshair: #9598a1;
   --crosshair-label: #363a45;
-  --gap-fill: rgba(222, 227, 234, .09);
-  --gap-label: #b6bcc4;
+  --gap-fill: rgba(222, 227, 234, .22);
+  --gap-label: #cdd2d8;
+  --scrollbar-thumb: #3d3d3d;
+  --scrollbar-thumb-hover: #4d4d4d;
   --sr-res: #ff8a8a;
   --sr-sup: #63d6b2;
   --sr-pivot: #b9bec7;
@@ -85,8 +87,10 @@ html[data-theme="light"] {
   --chart-border: #d7dae0;
   --crosshair: #75869c;
   --crosshair-label: #75869c;
-  --gap-fill: rgba(92, 100, 116, .07);
-  --gap-label: #5b6270;
+  --gap-fill: rgba(92, 100, 116, .15);
+  --gap-label: #4a4f58;
+  --scrollbar-thumb: #c4c9d0;
+  --scrollbar-thumb-hover: #adb4bd;
   --sr-res: #d92b3a;
   --sr-sup: #07805f;
   --sr-pivot: #646a78;
@@ -94,6 +98,21 @@ html[data-theme="light"] {
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px var(--font); overflow: hidden; }
+
+/* Thin theme-aware scrollbars on every scroll surface: watchlist, rail,
+ * flyout, dialogs, the workspace grid. The thumb is a slim rounded bar that
+ * floats on a transparent track; Firefox gets the two-property fallback. */
+* { scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 5px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover { background-color: var(--scrollbar-thumb-hover); }
+::-webkit-scrollbar-corner { background: transparent; }
 body { display: flex; flex-direction: column; }
 button, input, select { font: inherit; color: inherit; }
 
@@ -312,6 +331,7 @@ kbd { font: 11px var(--font); padding: 0 4px; border: 1px solid var(--line); bor
 .dav-status { margin: 4px 0 0; font-size: 12px; }
 .dav-status.ok { color: var(--down); }
 .dav-status.err { color: var(--up); }
+.dav-auto-row { margin-top: 10px; }
 .settings-pane h3 { margin: 0 0 12px; font-size: 15px; }
 .settings-pane .dialog-actions { justify-content: flex-start; }
 .setting-check { display: flex; align-items: center; gap: 8px; margin: 2px 0 6px; }

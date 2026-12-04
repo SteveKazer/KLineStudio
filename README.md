@@ -1,6 +1,8 @@
 # K线工坊 · KLineStudio
 
-**[Desktop downloads](https://github.com/SteveKazer/KLineStudio/releases)** — Windows x64/arm64, macOS x64/arm64, Linux x64/arm64.
+**语言 / Language:** [中文](README.md) · [English](README.en.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
+
+**[桌面版下载](https://github.com/SteveKazer/KLineStudio/releases)** — Windows x64/arm64、macOS x64/arm64、Linux x64/arm64。
 
 The desktop app is a [Tauri 2](https://tauri.app) shell around the same web
 build: the whole workbench (chart engine + UI) is plain TypeScript, and the
@@ -30,28 +32,37 @@ volume-based tools, shapes, text and notes). List: [docs/TOOLS.md](docs/TOOLS.md
 > **Fork demo workbench:** `npm install && npm run demo` opens a chart terminal
 > with East Money style period buttons (1m/2m/3m/5m/10m/15m/20m/30m, 1h–4h,
 > 1d–5d, 1w–3w, 1mo/2mo/quarter/half/year), a custom period input, multiple
-> symbol panes, inverted K-line view, 1–3 open (still unfilled) gap bands with their
-> price range written at the band's top-left corner (no box, no border, clear of the
-> candles), pivot-based support/resistance (轴心点 plus the first resistance and
-> support, computed over a window that widens until the levels are far enough
-> apart), 14 independently configurable indicators (MA/BOLL/
+> symbol panes, inverted K-line view, 1–3 gap bands whose band only covers the
+> part later bars have *not* traded back over yet (回补打薄: the band thins as
+> price comes back into it, the printed range stays the original gap, and a
+> 0.01 gap still gets its 1 px sliver), classic floor-pivot support/resistance
+> (seven lines: R3/R2/R1, 轴心点, S1/S2/S3, measured one grain coarser than the
+> chart so they never collapse into one line — details below), 14 independently
+> configurable indicators (MA/BOLL/
 > EXPMA/SAR on the main chart; VOL/MACD/KDJ/RSI/BIAS/CCI/DMI/OBV/WR/PSY in
 > separate bottom bands) with up to 8 individually periodised MA lines, forward
 > and backward price adjustment with hover explanations, a single 收藏 list of
 > starred symbols with today's change and change % (click to load its chart,
 > right-click to move it to another group or delete it; groups fold from their
 > header and can be dragged into a new order), tool hover/click
-> explanations (switchable off), light / dark / follow-system appearance that
-> repaints the chrome and the chart together, complete zh/en UI (system language by default), full workspace
-> JSON import/export and WebDAV sync (with a link test that reports CORS /
-> authentication problems before syncing). Any selected drawing can be restyled from
+> explanations (switchable off; every flyout row shows what the tool draws as a
+> small diagram and prints the click count in the right-hand hover tooltip),
+> dark by default with light / follow-system options that
+> repaint the chrome and the chart together, thin theme-aware scrollbars,
+> complete zh/en UI (system language by default), full workspace
+> JSON import/export and WebDAV sync (the desktop shell issues the requests
+> from Rust so CORS never blocks them; a failed upload says the exact URL and
+> status; missing parent folders are created with MKCOL automatically; an
+> auto-sync toggle — off by default — pushes the workspace after every change).
+> Any selected drawing can be restyled from
 > the selection bar's pencil (colour, line style picked from stroke samples, width); channel
 > tools additionally expose fill, background colour, transparency and channel
 > count. Drawings are kept per symbol; sub-chart indicators never overlap the
-> candles. The pivot plus the first resistance and support are shown, each number
-> sitting just above its own line at the left edge (plain text, top-to-bottom
-> order) so the price scale stays clear; horizontal lines print their price the
-> same way instead of covering the right-hand scale.
+> candles. Every pivot line gets its number, plain text just above its own line
+> at the left edge (no box, no border); when seven lines land within a few
+> pixels the tags are packed with whatever spacing fits instead of being
+> skipped — a crowded label beats a missing one. Horizontal lines print their
+> price the same way instead of covering the right-hand scale.
 > Import/export, language and the keyboard-shortcut switch sit in the top bar;
 > data source, WebDAV, GitHub and contact live in Settings. The watchlist folds
 > away and reappears when the left edge is hovered; it has a pinned favourites
@@ -62,8 +73,10 @@ volume-based tools, shapes, text and notes). List: [docs/TOOLS.md](docs/TOOLS.md
 > generic pane number, and each chart shows the symbol's full Chinese/English
 > name with a star button in its top-right corner. The emoji and image-insert tools are hidden in this
 > workbench. The workbench lives in `demo/`; the
-> published package API is unchanged. WebDAV requires the server to allow
-> browser CORS.
+> published package API is unchanged.
+> **关于 → 检测更新**: a manual button, plus an auto-update switch (off by
+> default) that checks GitHub's newest `desktop-v*` release once per launch and
+> links to the download page when there is something newer.
 >
 > **Data source:** all prices are real. The only built-in symbols are the three
 > A-share indices (上证指数 / 深证成指 / 创业板指); an aggregated search can
@@ -117,8 +130,9 @@ volume-based tools, shapes, text and notes). List: [docs/TOOLS.md](docs/TOOLS.md
 > chart the previous whole year. There is no basis selector: the grain follows
 > the chart, the only setting that cannot be put into a contradictory state.
 > The bar still forming is never an input. Labels are plain text just above
-> their line, no box and no border; a label that would cover a stroke is
-> skipped rather than drawn on top of it.
+> their line, no box and no border, and every level gets one — when the seven
+> lines are only a few pixels apart the tags are packed with whatever spacing
+> fits rather than skipped.
 >
 > **Why the desktop build fetches from Rust:** neither East Money's `push2*`
 > hosts nor `qt.gtimg.cn` send `Access-Control-Allow-Origin`, so a webview

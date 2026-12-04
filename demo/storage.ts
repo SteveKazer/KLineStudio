@@ -45,18 +45,25 @@ export type WorkspaceSnapshot = {
   activePane?: string;
 };
 
-export type WebDavConfig = { url: string; path: string; user: string; password: string };
+export type WebDavConfig = {
+  url: string;
+  path: string;
+  user: string;
+  password: string;
+  /** Push the workspace to WebDAV after every change. Default off. */
+  auto?: boolean;
+};
 
 const WEBDAV_KEY = "lwcd.webdav";
 
 export function loadWebDavConfig(): WebDavConfig {
   try {
     const raw = localStorage.getItem(WEBDAV_KEY);
-    if (raw) return { url: "", path: "", user: "", password: "", ...JSON.parse(raw) };
+    if (raw) return { url: "", path: "", user: "", password: "", auto: false, ...JSON.parse(raw) };
   } catch {
     // Ignore bad local settings.
   }
-  return { url: "", path: "", user: "", password: "" };
+  return { url: "", path: "", user: "", password: "", auto: false };
 }
 
 export function saveWebDavConfig(config: WebDavConfig): void {
@@ -71,17 +78,71 @@ function authHeader(user: string, password: string): string {
   return `Basic ${btoa(`${user}:${password}`)}`;
 }
 
-export async function webDavPut(config: WebDavConfig, snapshot: WorkspaceSnapshot): Promise<void> {
-  if (!config.url.trim() || !config.path.trim()) throw new Error("URL/path required");
-  const res = await davRequest(joinWebDavUrl(config.url, config.path), {
+/** PUT answers with where the snapshot went, so the UI can show the path. */
+export type WebDavPutResult = { url: string; status: number };
+
+/** The JSON body every PUT sends. */
+function snapshotBody(snapshot: WorkspaceSnapshot): string {
+  return JSON.stringify(snapshot);
+}
+
+/**
+ * Create every collection between the WebDAV root and the file's parent with
+ * MKCOL. Servers answer 409 (or 404) to a PUT whose parent folder is missing —
+ * the single most common "test links fine but upload does nothing" cause.
+ * 405 means the folder already exists, which is fine.
+ */
+async function ensureDavFolders(config: WebDavConfig, target: string): Promise<boolean> {
+  const root = `${config.url.trim().replace(/\/+$/, "")}/`;
+  const upTo = target.slice(0, target.lastIndexOf("/") + 1);
+  if (!upTo.startsWith(root) || upTo === root) return true; // nothing below the root to create
+  const parts = upTo.slice(root.length).split("/").filter(Boolean);
+  let cursor = root;
+  for (const part of parts) {
+    cursor += `${part}/`;
+    try {
+      const res = await davRequest(cursor, {
+        method: "MKCOL",
+        headers: { Authorization: authHeader(config.user, config.password) },
+      });
+      // 405 = the folder already exists, 201 = created, 301/207 tolerated.
+      if (!res.ok && res.status !== 405 && res.status !== 301 && res.status !== 207) return false;
+    } catch {
+      // A static page cannot even attempt MKCOL when the server refuses the
+      // CORS preflight; report the original PUT failure instead of this one.
+      return false;
+    }
+  }
+  return true;
+}
+
+export async function webDavPut(config: WebDavConfig, snapshot: WorkspaceSnapshot): Promise<WebDavPutResult> {
+  const trimmedPath = config.path.trim();
+  if (!config.url.trim() || !trimmedPath) throw new Error("URL/path required");
+  // A path that ends in "/" names a folder, not a file: PUT into it is either
+  // rejected or silently mangled, and the user then finds no file anywhere.
+  if (trimmedPath.endsWith("/")) throw new Error("path must name a file, e.g. kline/workbench.json");
+  const target = joinWebDavUrl(config.url, trimmedPath);
+  const init = {
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
       Authorization: authHeader(config.user, config.password),
     },
-    body: JSON.stringify(snapshot),
-  });
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+    body: snapshotBody(snapshot),
+  };
+  const res = await davRequest(target, init);
+  if (res.ok) return { url: target, status: res.status };
+  // Missing parent folder: build the chain, then retry the very same PUT once.
+  if (res.status === 409 || res.status === 404) {
+    if (await ensureDavFolders(config, target)) {
+      const retry = await davRequest(target, init);
+      if (retry.ok) return { url: target, status: retry.status };
+      throw new Error(`${retry.status} ${retry.statusText || "PUT failed"}: ${target}`);
+    }
+    throw new Error(`${res.status} ${res.statusText || "PUT failed"}: ${target} (parent folders could not be created)`);
+  }
+  throw new Error(`${res.status} ${res.statusText || "PUT failed"}: ${target}`);
 }
 
 export async function webDavGet(config: WebDavConfig): Promise<WorkspaceSnapshot> {

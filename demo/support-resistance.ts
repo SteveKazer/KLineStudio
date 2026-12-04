@@ -266,8 +266,6 @@ const TAG_HEIGHT = 12;
 export class SupportResistanceLayer {
   private lines: IPriceLine[] = [];
   private levels: SRLevel[] = [];
-  /** Last close, only used to decide which label gets the space first. */
-  private ref = 0;
   private readonly redraw: () => void;
   /**
    * Dragging the price scale re-scales every level without touching the time
@@ -307,8 +305,6 @@ export class SupportResistanceLayer {
   update(candles: Candle[], basisBars: Candle[], grain: PivotGrain, visible: boolean, lang: Lang): void {
     this.clear();
     if (!visible || !candles.length || !basisBars.length) return;
-    const last = Number(candles[candles.length - 1]?.close);
-    this.ref = Number.isFinite(last) ? last : 0;
     const basis = pivotBasis(basisBars, grain);
     if (!basis) return;
     this.levels = computeSupportResistance(basis, lang);
@@ -333,12 +329,11 @@ export class SupportResistanceLayer {
   /**
    * One tag per level, with no box behind it.
    *
-   * Each tag tries the space just above its line first, then just below it.
-   * A candidate is accepted only if it overlaps no other tag and covers no
-   * level line — that second rule is what the old filled boxes broke. When
-   * both candidates fail the number is skipped; its line stays, and zooming
-   * in frees the space again. Levels are walked nearest-first so the number
-   * a trader reads first is the one that keeps its slot.
+   * Each tag sits just above its line (below it when the line hugs the top of
+   * the pane). Levels never get skipped: when seven lines land within a few
+   * pixels of each other the tags are packed with whatever spacing fits, even
+   * if that means the texts graze each other — a crowded label beats a missing
+   * one, and zooming in spreads them out again.
    */
   private draw(): void {
     if (!this.levels.length) {
@@ -358,28 +353,35 @@ export class SupportResistanceLayer {
       rows.push({ level, y });
     }
     this.anchorY = this.series.priceToCoordinate(this.levels[0].price) ?? null;
-    rows.sort((a, b) => Math.abs(a.level.price - this.ref) - Math.abs(b.level.price - this.ref));
+    rows.sort((a, b) => a.y - b.y);
 
-    const placed: Array<{ top: number; bottom: number }> = [];
+    // Pack top to bottom. The step shrinks when the pane cannot offer every
+    // tag its full height, but it never turns negative.
+    const avail = height - TAG_HEIGHT;
+    const step = rows.length > 1
+      ? Math.min(TAG_HEIGHT + 1, Math.max(0, avail / (rows.length - 1)))
+      : TAG_HEIGHT + 1;
+    const tops: number[] = [];
+    for (const { y } of rows) {
+      let top = Math.round(y) - TAG_HEIGHT - 1;
+      if (top < 0) top = Math.round(y) + 2;
+      const prev = tops.length ? tops[tops.length - 1] : Number.NEGATIVE_INFINITY;
+      if (top < prev + step) top = prev + step;
+      tops.push(top);
+    }
+    // The pack may have run past the bottom of the pane; slide the whole stack
+    // back up so the last tag stays inside.
+    const overflow = tops.length ? tops[tops.length - 1] - avail : 0;
+    if (overflow > 0) for (let i = 0; i < tops.length; i++) tops[i] = Math.max(0, tops[i] - overflow);
+
     const fragment = document.createDocumentFragment();
-    for (const { level, y } of rows) {
-      let top: number | null = null;
-      for (const candidate of [Math.round(y) - TAG_HEIGHT - 1, Math.round(y) + 2]) {
-        if (candidate < 0 || candidate + TAG_HEIGHT > height) continue;
-        if (placed.some((box) => candidate < box.bottom && candidate + TAG_HEIGHT > box.top)) continue;
-        if (rows.some((row) => candidate <= row.y && row.y < candidate + TAG_HEIGHT)) continue;
-        top = candidate;
-        break;
-      }
-      if (top === null) continue;
-      placed.push({ top, bottom: top + TAG_HEIGHT });
-
+    rows.forEach(({ level }, i) => {
       const tag = document.createElement("div");
       tag.className = `sr-tag ${level.kind === "resistance" ? "res" : level.kind === "support" ? "sup" : "pivot"}`;
-      tag.style.top = `${top}px`;
+      tag.style.top = `${Math.round(tops[i])}px`;
       tag.textContent = `${level.label} ${formatValue(level.price)}`;
       fragment.append(tag);
-    }
+    });
     this.layer.replaceChildren(fragment);
   }
 

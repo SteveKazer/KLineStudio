@@ -178,6 +178,8 @@ pub fn run() {
             let _ = window.set_focus();
         }
     }));
+    // About-page links go to the system browser (see capabilities/default.json).
+    builder = builder.plugin(tauri_plugin_opener::init());
 
     builder
         .invoke_handler(tauri::generate_handler![

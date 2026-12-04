@@ -385,6 +385,16 @@ export class SupportResistanceLayer {
     this.layer.replaceChildren(fragment);
   }
 
+  /**
+   * Re-layout the tags in place, without re-creating the price lines. The
+   * invert toggle flips the price scale and the lines with it instantly, but
+   * no scroll, resize or crosshair event follows — without this the numbers
+   * would sit at their pre-flip pixels until the mouse happened to move.
+   */
+  refresh(): void {
+    if (this.levels.length) this.draw();
+  }
+
   clear(): void {
     for (const line of this.lines) this.series.removePriceLine(line);
     this.lines = [];

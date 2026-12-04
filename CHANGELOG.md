@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Fixed (fork, round 12) — 1.1.1
+
+- **右键"移入"改为二级子菜单。** One row instead of one row per group; hovering
+  it opens a panel to the right with every target group, capped and scrollable
+  so a long group list can stretch the menu no more.
+- **Settings → About 的 GitHub 链接在桌面端点了没反应。** A webview cannot
+  spawn `target="_blank"` windows, so the anchor died silently — the shell now
+  ships `tauri-plugin-opener` and the page routes the click to the system
+  browser. 联系我们 temporarily mirrors the repo link.
+- **倒看 K 线：支撑压力数字不再延迟。** Flipping the price scale moved the
+  seven lines instantly but left the number tags at their pre-flip pixels until
+  the next mouse move; the invert toggle now relayouts the tags right away.
+
 ### Changed (fork, round 11) — 1.1.0
 
 - **Gap bands keep the original colour and shrink the right way.** 回补打薄 was

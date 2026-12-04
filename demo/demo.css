@@ -290,6 +290,14 @@ body.group-drag-active, body.group-drag-active * { cursor: grabbing !important; 
 #watch-menu .menu-title { padding: 6px 14px 4px; color: var(--muted); font-size: 11px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
 #watch-menu .menu-title b { color: var(--text); }
 #watch-menu .menu-sep { height: 1px; margin: 4px 0; background: var(--line); }
+/* The "move to" row opens a second-level panel on hover: one row instead of one
+ * row per group, and a long group list scrolls inside a capped panel. */
+#watch-menu .fly-item.has-sub { position: relative; }
+#watch-menu .fly-item.has-sub:hover { background: var(--hover); }
+#watch-menu .submenu-arrow { margin-left: auto; color: var(--muted); font-size: 11px; }
+#watch-menu .menu-sub { position: absolute; z-index: 5; display: none; flex-direction: column; min-width: 128px; max-height: 264px; overflow-y: auto; padding: 4px 0; background: var(--menu); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 10px 30px var(--shadow); }
+#watch-menu .fly-item.has-sub.sub-open .menu-sub { display: flex; }
+#watch-menu .menu-sub .fly-item.sub-item { height: 28px; padding: 0 12px; }
 /* Support / resistance tags sit on their own line at the left edge of the
  * pane: plain text, no box, no border — the halo keeps them readable over the
  * candles and the dashed line. */

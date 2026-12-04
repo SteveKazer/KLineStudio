@@ -159,6 +159,15 @@ export class SupportResistanceLayer {
   /** Last close, only used to decide which label gets the space first. */
   private ref = 0;
   private readonly redraw: () => void;
+  /**
+   * Dragging the price scale re-scales every level without touching the time
+   * axis, so no range event fires and the tags would stay behind at their old
+   * pixels. The library has no price-scale event, but a price scale move is
+   * always followed by crosshair motion — comparing one level's coordinate
+   * there is enough, and costs nothing while the mouse just moves.
+   */
+  private readonly followScale: () => void;
+  private anchorY: number | null = null;
   private readonly resize: ResizeObserver | null;
 
   constructor(
@@ -167,7 +176,14 @@ export class SupportResistanceLayer {
     private readonly series: ISeriesApi<"Candlestick">,
   ) {
     this.redraw = () => this.draw();
+    this.followScale = () => {
+      const anchor = this.levels[0];
+      const y = anchor ? this.series.priceToCoordinate(anchor.price) : null;
+      if (y !== null && this.anchorY !== null && Math.abs(y - this.anchorY) < 0.5) return;
+      this.draw();
+    };
     chart.timeScale().subscribeVisibleLogicalRangeChange(this.redraw);
+    chart.subscribeCrosshairMove(this.followScale);
     this.resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => this.draw());
     this.resize?.observe(layer);
   }
@@ -232,6 +248,7 @@ export class SupportResistanceLayer {
       if (y == null || y < 0 || y > height) continue;
       rows.push({ level, y });
     }
+    this.anchorY = this.series.priceToCoordinate(this.levels[0].price) ?? null;
     rows.sort((a, b) => Math.abs(a.level.price - this.ref) - Math.abs(b.level.price - this.ref));
 
     const placed: Array<{ top: number; bottom: number }> = [];
@@ -261,6 +278,7 @@ export class SupportResistanceLayer {
     for (const line of this.lines) this.series.removePriceLine(line);
     this.lines = [];
     this.levels = [];
+    this.anchorY = null;
     this.layer.replaceChildren();
   }
 
@@ -268,5 +286,6 @@ export class SupportResistanceLayer {
     this.clear();
     this.resize?.disconnect();
     this.chart.timeScale().unsubscribeVisibleLogicalRangeChange(this.redraw);
+    this.chart.unsubscribeCrosshairMove(this.followScale);
   }
 }

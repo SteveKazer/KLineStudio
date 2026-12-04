@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed (fork, round 12b) — 1.1.2
+
+- **移入子面板跑到了屏幕上方。** The submenu panel was positioned in menu
+  coordinates but anchored to the row (`position: relative` offset parent), so
+  subtracting `menu.offsetTop` shifted it up by the whole menu height. It is
+  now measured against the row's own viewport rect — tops aligned, right of the
+  row, clamped inside the viewport when the menu sits near the bottom edge.
+
 ### Fixed (fork, round 12) — 1.1.1
 
 - **右键"移入"改为二级子菜单。** One row instead of one row per group; hovering

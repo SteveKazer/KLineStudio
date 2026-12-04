@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+### Changed (fork, round 11) — 1.1.0
+
+- **Gap bands keep the original colour and shrink the right way.** 回补打薄 was
+  never about opacity — it is geometry: the band now covers only the part later
+  bars have not traded back over (an up-gap thins from the top, a down-gap from
+  the bottom), while the printed range stays the original gap. The fill opacity
+  is back at .22 / .15. A 0.01 gap still draws its 1 px sliver; a fully
+  traded-over gap disappears.
+- **Every pivot label is drawn.** Dense charts no longer skip tags that would
+  graze a line: the seven numbers are packed with whatever spacing fits, a
+  crowded label beats a missing one.
+- **Click counts return as a hover tooltip.** Each flyout row shows the tool's
+  shape; hovering the row shows `<b>N 次点击</b>` plus the gesture hint on the
+  right.
+- **Dark is the default face.** Fresh installs (and snapshots saved before the
+  picker existed) open dark; anyone who wants 浅色 or 跟随系统 picks it again.
+  Scrollbars are thin, rounded and theme-aware everywhere.
+- **WebDAV upload finally lands the file.** A 409 (missing parent folder) now
+  builds the chain with MKCOL and retries the PUT once; success reports the
+  exact URL and HTTP status instead of a generic "saved"; a path ending in "/"
+  is rejected with a hint. The dev-server relay forwards one fresh TCP
+  connection per request — reusing the keep-alive socket leaked a PUT body
+  into the next request line (a server saw `{...}MKCOL` and answered 501).
+  **自动同步** (off by default) pushes the workspace after every change and
+  stamps the last sync time.
+- **Settings → About: 检测更新.** A manual button queries the newest
+  `desktop-v*` GitHub release; **自动更新** (off by default) runs the same
+  check once per launch. Version is 1.1.0 across package.json, tauri.conf.json
+  and Cargo.toml.
+- **README in four languages** (中文 / English / 日本語 / 한국어), Chinese
+  first.
+
 ### Changed (fork, round 10)
 
 - **The seven pivot lines finally stand apart on every period.** Each level is a

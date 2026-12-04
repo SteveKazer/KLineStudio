@@ -4,16 +4,24 @@ import type { Candle } from "./data";
 export type Gap = {
   start: Time;
   end: Time;
+  /** The gap as it jumped: what the label prints. */
   top: number;
   bottom: number;
+  /** What later bars have left of it — the band that is actually drawn. */
+  remainTop: number;
+  remainBottom: number;
   direction: "up" | "down";
   /** Index of the bar that jumped, so the overlay can tell whether it is on screen. */
   index: number;
 };
 
-/** Adjacent candles that do not overlap leave a price gap between them. Only
- *  gaps that were never filled are returned: once a later bar trades back over
- *  the whole band the gap is closed and disappears from the chart. */
+/** Adjacent candles that do not overlap leave a price gap between them. The
+ *  band shrinks as later bars trade back into it ("回补打薄"): a bar coming
+ *  down into an up-gap eats the band from the top, a bar rising into a
+ *  down-gap eats it from the bottom. Once the *whole* band is traded over the
+ *  gap is closed and disappears from the chart, exactly like East Money. The
+ *  printed range stays the original one, so the numbers keep telling what the
+ *  gap was while the band tells what is left of it. */
 export function findGaps(data: Candle[], count: number): Gap[] {
   const gaps: Gap[] = [];
   for (let i = 1; i < data.length; i++) {
@@ -33,23 +41,31 @@ export function findGaps(data: Candle[], count: number): Gap[] {
     } else {
       continue;
     }
-    // 回补 = a later bar trades back over the whole band. East Money stops
-    // marking the gap at that point, so a filled gap must not be drawn at all.
-    let filled = false;
+    // Walk every later bar once: whichever side price came back from decides
+    // the remaining band. A band narrower than a tick is a filled gap.
+    let remainTop = top;
+    let remainBottom = bottom;
     for (let j = i + 1; j < data.length; j++) {
       const bar = data[j];
-      const closed = direction === "up" ? Number(bar.low) <= bottom : Number(bar.high) >= top;
-      if (closed) { filled = true; break; }
+      if (direction === "up") {
+        const low = Number(bar.low);
+        if (Number.isFinite(low) && low < remainTop) remainTop = low;
+        if (remainTop <= remainBottom) break;
+      } else {
+        const high = Number(bar.high);
+        if (Number.isFinite(high) && high > remainBottom) remainBottom = high;
+        if (remainBottom >= remainTop) break;
+      }
     }
-    if (filled) continue;
-    gaps.push({ start: prev.time, end: curr.time, top, bottom, direction, index: i });
+    if (direction === "up" ? remainTop <= remainBottom : remainBottom >= remainTop) continue;
+    gaps.push({ start: prev.time, end: curr.time, top, bottom, remainTop, remainBottom, direction, index: i });
   }
   return gaps.slice(-Math.max(1, count));
 }
 
 /** Fallbacks when the stylesheet does not define the gap variables. */
-const GAP_FILL_FALLBACK = "rgba(222, 227, 234, 0.09)";
-const GAP_TEXT_FALLBACK = "#b6bcc4";
+const GAP_FILL_FALLBACK = "rgba(222, 227, 234, 0.22)";
+const GAP_TEXT_FALLBACK = "#cdd2d8";
 
 function price(value: number): string {
   return value >= 1000 ? value.toFixed(2) : value >= 10 ? value.toFixed(2) : value.toFixed(3);
@@ -63,9 +79,9 @@ function labelWidth(text: string): number {
 
 /**
  * Light grey gap bands over the candles, East Money style: the band runs from
- * the jumping bar to the newest bar while the gap stays open, exactly as tall
- * as the price range, with plain numbers written to its left (no box, no
- * border). Filled gaps are dropped by findGaps.
+ * the jumping bar to the newest bar, as tall as what later bars have left of
+ * the gap (回补打薄), with plain numbers written to its left stating the
+ * original range (no box, no border). Fully filled gaps are dropped.
  */
 export class GapOverlay {
   private data: Candle[] = [];
@@ -134,12 +150,16 @@ export class GapOverlay {
       const gap = candidates[i];
       const x1 = this.chart.timeScale().timeToCoordinate(gap.start);
       const x2 = this.chart.timeScale().timeToCoordinate(gap.end);
-      const y1 = this.series.priceToCoordinate(gap.top);
-      const y2 = this.series.priceToCoordinate(gap.bottom);
+      // The band is what the later bars have left of the gap: an up-gap thins
+      // from the top as price comes back down, a down-gap from the bottom.
+      const remainTop = gap.direction === "up" ? gap.remainTop : gap.top;
+      const remainBottom = gap.direction === "up" ? gap.bottom : gap.remainBottom;
+      const y1 = this.series.priceToCoordinate(remainTop);
+      const y2 = this.series.priceToCoordinate(remainBottom);
       if (x1 == null || x2 == null || y1 == null || y2 == null) continue;
 
-      // Exact price range: a 0.1 gap stays 1 px instead of being inflated to a
-      // 5 px band that no longer matches its own numbers.
+      // Exact price range: a 0.01 gap still gets its 1 px sliver instead of
+      // being inflated to a 5 px band that no longer matches its own numbers.
       const bandTop = Math.min(y1, y2);
       const bandHeight = Math.max(1, Math.abs(y2 - y1));
       const left = Math.min(x1, x2);

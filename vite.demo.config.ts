@@ -1,5 +1,7 @@
 import { defineConfig, type Plugin } from 'vite';
 import { readFileSync } from 'fs';
+import http from 'node:http';
+import https from 'node:https';
 
 // Demo (npm run demo / build:demo): root demo/, static data in demo/public
 // (SPY.csv). The demo imports the library from source (../src).
@@ -19,6 +21,11 @@ const { version } = JSON.parse(readFileSync(new URL('./package.json', import.met
  * requests can be relayed through this same-origin route. It exists only in
  * the dev server: the static build has no backend, and the app then reports
  * the CORS refusal honestly instead of pretending it tried.
+ *
+ * The relay uses node:http with `agent: false` — one fresh connection per
+ * request. Reusing a keep-alive socket across a bodyless MKCOL that follows a
+ * bodied PUT corrupted the request line (the PUT body leaked into it and the
+ * server answered 501 "unsupported method").
  */
 function webdavProxy(): Plugin {
   return {
@@ -40,20 +47,31 @@ function webdavProxy(): Plugin {
           if (['host', 'connection', 'content-length', 'origin', 'referer', 'accept-encoding'].includes(key)) continue;
           headers[key] = value;
         }
-        try {
-          const answer = await fetch(target, {
+        await new Promise<void>((resolve) => {
+          const mod = target.startsWith('https') ? https : http;
+          const upstream = mod.request(target, {
             method: req.method ?? 'GET',
             headers,
-            body: chunks.length ? Buffer.concat(chunks).toString('utf8') : undefined,
+            agent: false, // fresh connection per request; see the note above
+          }, (answer) => {
+            res.statusCode = answer.statusCode ?? 502;
+            const type = answer.headers['content-type'];
+            if (type) res.setHeader('content-type', type);
+            answer.pipe(res);
+            answer.on('end', () => resolve());
           });
-          res.statusCode = answer.status;
-          res.setHeader('content-type', answer.headers.get('content-type') ?? 'application/json; charset=utf-8');
-          res.end(await answer.text());
-        } catch (err) {
-          res.statusCode = 502;
-          res.setHeader('content-type', 'text/plain; charset=utf-8');
-          res.end(err instanceof Error ? err.message : String(err));
-        }
+          upstream.on('error', (err) => {
+            if (!res.headersSent) {
+              res.statusCode = 502;
+              res.setHeader('content-type', 'text/plain; charset=utf-8');
+            }
+            res.end(err instanceof Error ? err.message : String(err));
+            resolve();
+          });
+          const body = chunks.length ? Buffer.concat(chunks) : undefined;
+          if (body) headers['content-length'] = String(body.length);
+          upstream.end(body);
+        });
       });
     },
   };
@@ -74,7 +92,7 @@ export default defineConfig(({ command }) => ({
   },
   server: {
     port: 3000,
-    open: true,
+    open: false,
   },
   plugins: [webdavProxy()],
 }));

@@ -60,6 +60,48 @@ describe("gap detection", () => {
     expect(findGaps(data, 3)).toHaveLength(1);
   });
 
+  it("thins the band to what later bars have left of it", () => {
+    const data = [
+      bar(1, 10, 12, 9, 11),
+      bar(2, 13, 15, 12.5, 14), // gap up 12 -> 12.5
+      bar(3, 13.2, 14.6, 12.1, 14), // dips to 12.1: band is now 12 -> 12.1
+    ];
+    const gaps = findGaps(data, 2);
+    expect(gaps).toHaveLength(1);
+    // The printed range stays the original gap…
+    expect(gaps[0]).toMatchObject({ top: 12.5, bottom: 12 });
+    // …while the drawn band is only the part still open.
+    expect(gaps[0]).toMatchObject({ remainTop: 12.1, remainBottom: 12 });
+  });
+
+  it("shows a one-tick gap and drops it only when fully traded over", () => {
+    const tick = [
+      bar(1, 10.01, 10.02, 9.98, 10.01),
+      bar(2, 10.05, 10.06, 10.03, 10.05), // gap up 10.02 -> 10.03 (0.01)
+    ];
+    const gaps = findGaps(tick, 3);
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]).toMatchObject({ remainTop: 10.03, remainBottom: 10.02 });
+    // One tick lower and it is gone.
+    const closed = [
+      bar(1, 10.01, 10.02, 9.98, 10.01),
+      bar(2, 10.05, 10.06, 10.03, 10.05),
+      bar(3, 10.01, 10.04, 9.99, 10.01), // low 9.99 crosses the whole band
+    ];
+    expect(findGaps(closed, 3)).toHaveLength(0);
+  });
+
+  it("thins a gap down from its bottom edge", () => {
+    const data = [
+      bar(1, 14, 15, 13, 14),
+      bar(2, 11.5, 12, 11, 11.5), // gap down 12 -> 13
+      bar(3, 12.3, 12.9, 11.9, 12.5), // rallies to 12.9: band is now 12.9 -> 13
+    ];
+    const gaps = findGaps(data, 3);
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]).toMatchObject({ remainTop: 13, remainBottom: 12.9 });
+  });
+
   it("returns only the requested number of most recent gaps", () => {
     const data = [
       bar(1, 10, 10, 10, 10),

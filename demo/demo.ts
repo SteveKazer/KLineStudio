@@ -500,22 +500,24 @@ function openWatchMenu(x: number, y: number, group: WatchGroup, symbol: string):
     }
     move.append(sub);
     // Show on hover, clamp the panel inside the viewport and flip it left when
-    // the menu hugs the right edge of the screen. Visibility stays owned by the
-    // `sub-open` class (added on enter, removed on leave); this handler only
-    // measures and positions while the panel is briefly invisible.
+    // the menu hugs the right edge of the screen. The panel is positioned
+    // relative to the ROW (its `position: relative` offset parent), so compute
+    // viewport targets and convert them into row-relative coordinates — doing
+    // the math in menu coordinates put the panel half a screen above the row.
+    // Visibility stays owned by the `sub-open` class (added on enter, removed
+    // on leave); this handler only measures and positions while the panel is
+    // briefly invisible.
     move.addEventListener("mouseenter", () => {
       move.classList.add("sub-open");
       sub.style.visibility = "hidden";
-      const menuRect = menu.getBoundingClientRect();
+      const rowRect = move.getBoundingClientRect();
       const subW = sub.offsetWidth;
       const subH = Math.min(sub.scrollHeight, sub.clientHeight);
-      const rowTop = move.offsetTop;
-      let top = rowTop;
-      if (top + subH > window.innerHeight - 8) top = Math.max(0, window.innerHeight - 8 - subH);
-      sub.style.top = `${top - menu.offsetTop}px`;
-      sub.style.left = menuRect.left + menu.offsetWidth + subW > window.innerWidth - 8
-        ? `${-subW}px`
-        : `${menu.offsetWidth}px`;
+      let viewTop = rowRect.top;
+      if (viewTop + subH > window.innerHeight - 8) viewTop = Math.max(8, window.innerHeight - 8 - subH);
+      sub.style.top = `${viewTop - rowRect.top}px`;
+      const fitsRight = rowRect.right + subW <= window.innerWidth - 8;
+      sub.style.left = fitsRight ? `${rowRect.width}px` : `${-subW}px`;
       sub.style.visibility = "";
     });
     move.addEventListener("mouseleave", () => { move.classList.remove("sub-open"); });

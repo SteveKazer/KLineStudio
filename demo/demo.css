@@ -271,14 +271,15 @@ body.group-drag-active, body.group-drag-active * { cursor: grabbing !important; 
  * pane: plain text, no box, no border — the halo keeps them readable over the
  * candles and the dashed line. */
 .sr-layer { position: absolute; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; }
-.sr-tag { position: absolute; left: 5px; height: 14px; padding: 0; font-size: 11px; line-height: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; background: none; text-shadow: 0 0 3px var(--pane-bg), 0 0 2px var(--pane-bg); }
+.sr-tag { position: absolute; left: 5px; height: 12px; padding: 0; font-size: 11px; line-height: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; background: none; text-shadow: 0 0 3px var(--pane-bg), 0 0 2px var(--pane-bg); }
 .sr-tag.res { color: var(--sr-res); }
 .sr-tag.sup { color: var(--sr-sup); }
 .sr-tag.pivot { color: var(--sr-pivot); }
-/* Price text of horizontal lines / rays / cross lines: on the line, left side,
- * so the right price scale stays clear. */
+/* Price text of horizontal lines / rays / cross lines: just above the line on
+ * the left side, never on top of it, so both the stroke and the right price
+ * scale stay clear. No background — an opaque box would cut the line. */
 .pt-layer { position: absolute; inset: 0; z-index: 5; pointer-events: none; overflow: hidden; }
-.pt-tag { position: absolute; left: 5px; height: 14px; padding: 0 3px; font-size: 11px; line-height: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; background: var(--pane-bg); }
+.pt-tag { position: absolute; left: 5px; height: 12px; padding: 0 3px; font-size: 11px; line-height: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; background: none; text-shadow: 0 0 3px var(--pane-bg), 0 0 2px var(--pane-bg); }
 #tooltip { position: fixed; z-index: 50; max-width: 330px; padding: 8px 10px; background: var(--tooltip-bg); color: var(--tooltip-text); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px var(--shadow); font-size: 12px; line-height: 1.5; pointer-events: none; }
 #tooltip b { color: var(--tooltip-text); }
 

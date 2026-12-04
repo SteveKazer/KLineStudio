@@ -22,7 +22,6 @@ export type PaneSnapshot = {
 
 /** Workbench-wide switches, restored on the next launch. */
 export type WorkbenchSettings = {
-  priceLine: boolean;
   /** Keep the same drawings on every period of a symbol. */
   periodSync: boolean;
   /** Drawing keyboard shortcuts (Escape / Delete / Backspace). */
@@ -42,8 +41,6 @@ export type WorkspaceSnapshot = {
   panes: PaneSnapshot[];
   watchlist?: Watchlist;
   dataSource?: DataSourceConfig;
-  /** Whether the last-close price line is drawn on each candlestick series. */
-  priceLine?: boolean;
   settings?: WorkbenchSettings;
   /** The active pane, so the same chart is focused after a restart. */
   activePane?: string;

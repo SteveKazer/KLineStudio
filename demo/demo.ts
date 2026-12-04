@@ -176,7 +176,6 @@ let magnetMode: Exclude<MagnetMode, "off"> = "weak";
 let magnetOn = false;
 let keep = false;
 let channelCount = 2;
-let showPriceLine = loadPriceLine();
 let sidebarCollapsed = prefs.sidebarCollapsed;
 let peekTimer = 0;
 /** Last press position, so prompts can open next to the button that asked. */
@@ -222,16 +221,6 @@ function refreshHint(): void {
 
 function refreshCount(): void {
   $("count").textContent = t(lang, "count", { n: activePane?.dm.drawings().length ?? 0, total: TOOLS.size });
-}
-
-function loadPriceLine(): boolean {
-  try { return localStorage.getItem("lwcd.priceLine") === "1"; }
-  catch { return false; }
-}
-
-function savePriceLine(on: boolean): void {
-  showPriceLine = on;
-  try { localStorage.setItem("lwcd.priceLine", on ? "1" : "0"); } catch { /* Preference is optional. */ }
 }
 
 function savePrefs(): void {
@@ -759,16 +748,6 @@ function refreshEye(): void {
   eyeBtn.classList.toggle("active", !on);
   eyeBtn.title = on ? t(lang, "hideDrawings") : t(lang, "show");
   eyeBtn.dataset.tip = eyeBtn.title;
-}
-
-/** The last close line is opt-in: the top-bar button controls every pane. */
-function applyPriceLine(): void {
-  for (const p of panes) {
-    p.series.applyOptions({ priceLineVisible: showPriceLine, lastValueVisible: showPriceLine });
-  }
-  const btn = $("price-line");
-  btn.classList.toggle("active", showPriceLine);
-  btn.dataset.tip = t(lang, "titlePriceLine");
 }
 
 function refreshSelbar(pane: Pane): void {
@@ -1375,7 +1354,8 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     adjust: ADJUST_MODES.includes(initial?.adjust as AdjustMode) ? initial!.adjust as AdjustMode : "none",
     indicators: normalizeIndicators(initial?.indicators ?? defaultIndicators()),
     srOn: initial?.srOn ?? $<HTMLInputElement>("sr-on").checked,
-    srCount: 1,
+    // Three levels per side: 第一/第二/第三 压力 and 支撑.
+    srCount: 3,
   };
   const drawingsBySymbol = new Map<string, unknown[]>();
   if (initial?.drawings?.length) drawingsBySymbol.set(drawingKey(state.symbol, state.period), initial.drawings);
@@ -1404,7 +1384,11 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   const series = chart.addSeries(CandlestickSeries, {
     upColor: "#f23645", downColor: "#089981", borderVisible: false,
     wickUpColor: "#f23645", wickDownColor: "#089981",
-    priceLineVisible: showPriceLine, lastValueVisible: showPriceLine,
+    // No last-close line and no last-value tag on the axis: the price scale
+    // already shows the current price under the crosshair, and the line only
+    // added clutter on top of the candles.
+    priceLineVisible: false,
+    lastValueVisible: false,
   });
   const dm = new DrawingManager(chart, series, {
     magnet: magnetOn ? magnetMode : "off",
@@ -1639,13 +1623,12 @@ function destroyPane(pane: Pane): void {
 
 function currentSettings(): WorkbenchSettings {
   return {
-    priceLine: showPriceLine,
     periodSync: prefs.periodSync,
     keyboard: prefs.keyboard,
     gapsOn: $<HTMLInputElement>("gaps-on").checked,
     gapCount: Math.max(1, Math.min(3, Number($<HTMLInputElement>("gap-count").value) || 3)),
     srOn: $<HTMLInputElement>("sr-on").checked,
-    srCount: 1,
+    srCount: 3,
     sidebarCollapsed,
   };
 }
@@ -1672,7 +1655,6 @@ function buildSnapshot(): WorkspaceSnapshot {
     panes: panes.map((p) => p.snapshot()),
     watchlist,
     dataSource,
-    priceLine: showPriceLine,
     settings: currentSettings(),
     activePane: activePane?.id,
   };
@@ -1692,7 +1674,6 @@ function restoreSnapshot(snapshot: WorkspaceSnapshot, quiet = false): void {
       akshareBase: snapshot.dataSource?.akshareBase ?? "",
     });
     saveDataSource(dataSource);
-    savePriceLine(snapshot.priceLine === true);
     applySettings(snapshot.settings);
     for (const p of snapshot.panes.slice(0, 8)) createPane(p);
     if (!panes.length) createPane();
@@ -1792,7 +1773,6 @@ function applyLanguage(): void {
   refreshCount();
   refreshAdjustHint();
   refreshShortcutPanel();
-  applyPriceLine();
   renderWatchlist();
 }
 
@@ -2347,12 +2327,6 @@ function wireShell(): void {
     scheduleSave();
   };
 
-  $("price-line").onclick = () => {
-    savePriceLine(!showPriceLine);
-    applyPriceLine();
-    scheduleSave();
-  };
-
   $<HTMLSelectElement>("adjust-select").onchange = (e) => {
     if (!activePane) return;
     activePane.state.adjust = (e.target as HTMLSelectElement).value as AdjustMode;
@@ -2441,7 +2415,6 @@ function wireShell(): void {
   wireIndicators();
   wireStyle();
   wireDataSource();
-  applyPriceLine();
 }
 
 function railHover(): void {

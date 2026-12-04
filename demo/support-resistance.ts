@@ -17,10 +17,12 @@
  *     range of 20 bars gives a weighted average of two months of prices, which
  *     is why our number (3606) was ~50 points away from the correct 3557.
  *
- * The swing levels are what gets drawn as 第一压力 / 第一支撑; the pivot is the
- * grey reference line in between. They cannot collapse onto each other: swing
- * points are real turning prices, and any level closer than 0.2% to another is
- * dropped.
+ * The swing levels are what gets drawn as 第一/第二/第三 压力 and 支撑; the pivot
+ * is the grey reference line in between. A side with fewer confirmed turns is
+ * topped up from the classic pivot ladder (R2/R3, S2/S3) so the panel always
+ * has three lines per side. They cannot collapse onto each other: swing points
+ * are real turning prices, and any level closer than 0.2% to another is
+ * dropped rather than drawn as a second label on the same line.
  */
 import { LineStyle, type IChartApi, type ISeriesApi, type IPriceLine } from "lightweight-charts";
 import type { Candle } from "./data";
@@ -212,24 +214,80 @@ export function computeSupportResistance(
     .sort((a, b) => a.price - b.price);
 
   const limit = Math.max(1, Math.min(3, Math.floor(perSide) || 1));
+  const gap = Math.max(Math.abs(ref) * DEDUPE_RATIO, 1e-6);
+
+  /**
+   * Three per side needs three confirmed turns, and a quiet window often has
+   * only two. Widening the scan to 250 bars finds the older highs and lows
+   * instead of leaving a side with a gap; the near window is searched first so
+   * the closest levels keep their numbers.
+   */
+  const widen = (): { highs: number[]; lows: number[] } => {
+    const wide = findSwings(candles, SWING_WING, Math.max(lookback * 5, 250));
+    return {
+      highs: clusterLevels(wide.highs, tolerance).filter((c) => c.price > ref)
+        .sort((a, b) => a.price - b.price).map((c) => c.price),
+      lows: clusterLevels(wide.lows, tolerance).filter((c) => c.price < ref)
+        .sort((a, b) => b.price - a.price).map((c) => c.price),
+    };
+  };
+  const needWide = resistances.length < limit || supports.length < limit;
+  const wide = needWide ? widen() : { highs: [] as number[], lows: [] as number[] };
+  const wideRes = resistances.length >= limit ? [] : wide.highs;
+  const wideSup = supports.length >= limit ? [] : wide.lows;
+
+  /**
+   * Nearest levels first, one per price, at most `limit`.
+   *
+   * Swings fill the slots first — they are the turns a trader actually drew,
+   * so a formula value must not push one off the chart. The pivot ladder only
+   * tops up a side that has fewer confirmed turns. After the set is decided it
+   * is re-sorted by distance, so 第二压力 is always closer than 第三压力 no
+   * matter which source each level came from. `gap` drops a fallback that
+   * landed on a swing, so a level is never drawn twice.
+   */
+  const buildSide = (swingPrices: number[], ladder: number[], above: boolean): number[] => {
+    const chosen: number[] = [];
+    const take = (price: number): void => {
+      if (!Number.isFinite(price)) return;
+      if (above ? price <= ref : price >= ref) return;
+      // A level one tick away from the close is not a level: its line would
+      // sit on top of the candles and its label would fight the price.
+      if (Math.abs(price - ref) < gap) return;
+      if (chosen.some((seen) => Math.abs(seen - price) <= gap)) return;
+      chosen.push(price);
+    };
+    for (const price of [...swingPrices, ...ladder]) {
+      if (chosen.length >= limit) break;
+      take(price);
+    }
+    return chosen.sort((a, b) => (above ? a - b : b - a));
+  };
+
+  const resistances3 = buildSide(
+    [...resistances.map((c) => c.price), ...wideRes],
+    [pivots.r1, pivots.r2, pivots.r3],
+    true,
+  );
+  const supports3 = buildSide(
+    [...supports.map((c) => c.price), ...wideSup],
+    [pivots.s1, pivots.s2, pivots.s3],
+    false,
+  );
+
   const raw: Array<{ price: number; kind: SRKind; n: number }> = [
     { price: pivots.pivot, kind: "pivot", n: 0 },
   ];
   for (let i = 0; i < limit; i++) {
-    raw.push({
-      price: resistances[i]?.price ?? (i === 0 ? pivots.r1 : NaN),
-      kind: "resistance",
-      n: i + 1,
-    });
-    raw.push({
-      price: supports[i]?.price ?? (i === 0 ? pivots.s1 : NaN),
-      kind: "support",
-      n: i + 1,
-    });
+    if (resistances3[i] !== undefined) {
+      raw.push({ price: resistances3[i], kind: "resistance", n: i + 1 });
+    }
+    if (supports3[i] !== undefined) {
+      raw.push({ price: supports3[i], kind: "support", n: i + 1 });
+    }
   }
 
   const out: SRLevel[] = [];
-  const gap = Math.max(Math.abs(ref) * DEDUPE_RATIO, 1e-6);
   for (const level of raw) {
     if (!Number.isFinite(level.price)) continue;
     const price = level.price;
@@ -251,7 +309,7 @@ export function computeSupportResistance(
 const RESISTANCE_COLOR = "#f23645";
 const SUPPORT_COLOR = "#089981";
 const PIVOT_COLOR = "#9aa0a6";
-const TAG_HEIGHT = 14;
+const TAG_HEIGHT = 12;
 
 /**
  * The levels are price lines (dashed red / green, solid grey for the pivot).
@@ -262,6 +320,8 @@ const TAG_HEIGHT = 14;
 export class SupportResistanceLayer {
   private lines: IPriceLine[] = [];
   private levels: SRLevel[] = [];
+  /** Last close, only used to decide which label gets the space first. */
+  private ref = 0;
   private readonly redraw: () => void;
   private readonly resize: ResizeObserver | null;
 
@@ -279,6 +339,8 @@ export class SupportResistanceLayer {
   update(candles: Candle[], count: number, visible: boolean, lang: Lang, lookback = SWING_LOOKBACK): void {
     this.clear();
     if (!visible || !candles.length) return;
+    const last = Number(candles[candles.length - 1]?.close);
+    this.ref = Number.isFinite(last) ? last : 0;
     this.levels = computeSupportResistance(candles, count, lang, lookback);
     for (const level of this.levels) {
       const line = this.series.createPriceLine({
@@ -322,7 +384,10 @@ export class SupportResistanceLayer {
       if (y == null || y < 0 || y > height) continue;
       rows.push({ level, y });
     }
-    rows.sort((a, b) => a.y - b.y);
+    // Nearest level first. When the three-per-side set is dense the pane
+    // cannot hold every number, and the one a trader reads first is the level
+    // next to the price — so it must not be the one that loses its slot.
+    rows.sort((a, b) => Math.abs(a.level.price - this.ref) - Math.abs(b.level.price - this.ref));
 
     const placed: Array<{ top: number; bottom: number }> = [];
     const fragment = document.createDocumentFragment();

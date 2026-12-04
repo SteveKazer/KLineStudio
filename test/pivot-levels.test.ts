@@ -194,6 +194,56 @@ describe("support / resistance levels", () => {
     expect(zh.find((l) => l.kind === "support")!.label).toBe("第一支撑");
     expect(en.find((l) => l.kind === "resistance")!.label).toBe("Resistance R1");
   });
+
+  it("numbers three levels per side", () => {
+    // Two bars: every level comes from the pivot ladder, which is the only
+    // way to get a full set of three on both sides without inventing swings.
+    const bars = [candle(110, 90, 105), candle(112, 96, 104, 1)];
+    const levels = computeSupportResistance(bars, 3, "zh");
+    const labels = (kind: "resistance" | "support") =>
+      levels.filter((l) => l.kind === kind).sort((a, b) => a.n - b.n).map((l) => l.label);
+    expect(labels("resistance")).toEqual(["第一压力", "第二压力", "第三压力"]);
+    expect(labels("support")).toEqual(["第一支撑", "第二支撑", "第三支撑"]);
+  });
+
+  it("numbers levels by distance, not by where they came from", () => {
+    // A swing level and the pivot ladder merge into one list before
+    // numbering, so 第二压力 is always closer to the price than 第三压力.
+    const levels = computeSupportResistance(wave, 3, "zh");
+    for (const kind of ["resistance", "support"] as const) {
+      const side = levels.filter((l) => l.kind === kind).sort((a, b) => a.n - b.n);
+      for (let i = 1; i < side.length; i++) {
+        const closer = Math.abs(side[i - 1].price - 102);
+        const farther = Math.abs(side[i].price - 102);
+        expect(farther).toBeGreaterThanOrEqual(closer);
+      }
+    }
+  });
+
+  it("tops up missing levels from the pivot ladder", () => {
+    // Two bars: no swing can be confirmed, so R2 / R3 and S2 / S3 must come
+    // from the classic floor-pivot formula instead of leaving gaps.
+    const bars = [candle(110, 90, 105), candle(112, 96, 104, 1)];
+    const p = (110 + 90 + 105) / 3;
+    const range = 110 - 90;
+    const levels = computeSupportResistance(bars, 3, "zh");
+    const byN = (kind: "resistance" | "support", n: number) =>
+      levels.find((l) => l.kind === kind && l.n === n)!.price;
+    expect(byN("resistance", 2)).toBeCloseTo(p + range, 6);
+    expect(byN("resistance", 3)).toBeCloseTo(110 + 2 * (p - 90), 6);
+    expect(byN("support", 2)).toBeCloseTo(p - range, 6);
+    expect(byN("support", 3)).toBeCloseTo(90 - 2 * (110 - p), 6);
+  });
+
+  it("keeps three-per-side output ordered and separated", () => {
+    const bars = [candle(110, 90, 105), candle(112, 96, 104, 1)];
+    const levels = computeSupportResistance(bars, 3, "zh");
+    const prices = levels.map((l) => l.price);
+    expect(prices).toEqual([...prices].sort((a, b) => b - a));
+    for (let i = 1; i < prices.length; i++) {
+      expect(prices[i - 1] - prices[i]).toBeGreaterThan(1);
+    }
+  });
 });
 
 describe("tool placement text", () => {

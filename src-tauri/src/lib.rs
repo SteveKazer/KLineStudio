@@ -38,6 +38,7 @@ fn kline_is_maximized(window: WebviewWindow) -> bool {
 #[derive(Serialize)]
 struct HttpText {
     status: u16,
+    status_text: String,
     body: String,
 }
 
@@ -81,16 +82,61 @@ async fn kline_http_get(url: String, referer: Option<String>) -> Result<HttpText
     }
     let response = request.send().await.map_err(|e| e.to_string())?;
     let status = response.status().as_u16();
+    let status_text = response.status().canonical_reason().unwrap_or("").to_string();
     // Bytes, not `text()`: some quote endpoints answer in GBK and a strict
     // UTF-8 decode would fail on the Chinese names. The numbers we parse are
     // ASCII either way.
     let bytes = response.bytes().await.map_err(|e| e.to_string())?;
-    Ok(HttpText { status, body: String::from_utf8_lossy(&bytes).into_owned() })
+    Ok(HttpText { status, status_text, body: String::from_utf8_lossy(&bytes).into_owned() })
+}
+
+/// Any method, any headers, optional body — what WebDAV needs (PROPFIND, PUT,
+/// `Authorization`) and what `fetch` cannot do from a webview: the server's
+/// `Access-Control-Allow-Origin` would have to include this app's origin, and
+/// WebDAV servers never do. Rust has no same-origin policy.
+#[tauri::command]
+async fn kline_http_request(
+    url: String,
+    method: Option<String>,
+    headers: Option<std::collections::HashMap<String, String>>,
+    body: Option<String>,
+) -> Result<HttpText, String> {
+    if !is_public_http_url(&url) {
+        return Err("only http(s) URLs are allowed".to_string());
+    }
+    let verb = parse_method(method.as_deref().unwrap_or("GET"))?;
+    let mut request = http_client().request(verb, url.trim());
+    for (name, value) in headers.unwrap_or_default() {
+        let header = reqwest::header::HeaderName::from_bytes(name.trim().as_bytes())
+            .map_err(|_| format!("bad header name: {name}"))?;
+        // `from_str` rejects CR/LF, so a header can never smuggle a new request.
+        let value = reqwest::header::HeaderValue::from_str(value.trim())
+            .map_err(|_| format!("bad header value for {name}"))?;
+        request = request.header(header, value);
+    }
+    if let Some(text) = body {
+        request = request.body(text);
+    }
+    let response = request.send().await.map_err(|e| e.to_string())?;
+    let status = response.status().as_u16();
+    let status_text = response.status().canonical_reason().unwrap_or("").to_string();
+    let bytes = response.bytes().await.map_err(|e| e.to_string())?;
+    Ok(HttpText { status, status_text, body: String::from_utf8_lossy(&bytes).into_owned() })
+}
+
+/// WebDAV verbs are rare enough that `reqwest`'s parser is the only place they
+/// get validated; uppercase first so `propfind` works too.
+fn parse_method(verb: &str) -> Result<reqwest::Method, String> {
+    let upper = verb.trim().to_ascii_uppercase();
+    if upper.is_empty() || upper.len() > 24 {
+        return Err(format!("unsupported method: {verb}"));
+    }
+    reqwest::Method::from_bytes(upper.as_bytes()).map_err(|_| format!("unsupported method: {verb}"))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_public_http_url;
+    use super::{is_public_http_url, parse_method};
 
     #[test]
     fn accepts_http_and_https() {
@@ -105,6 +151,16 @@ mod tests {
         assert!(!is_public_http_url("javascript:alert(1)"));
         assert!(!is_public_http_url("https://a.test/\r\nX-Evil: 1"));
         assert!(!is_public_http_url(""));
+    }
+
+    #[test]
+    fn parses_webdav_verbs() {
+        // PROPFIND is not in the standard method list, so it must survive.
+        assert_eq!(parse_method("propfind").unwrap().as_str(), "PROPFIND");
+        assert_eq!(parse_method(" PUT ").unwrap().as_str(), "PUT");
+        assert_eq!(parse_method("GET").unwrap().as_str(), "GET");
+        assert!(parse_method("").is_err());
+        assert!(parse_method("BAD METHOD").is_err());
     }
 }
 
@@ -124,7 +180,12 @@ pub fn run() {
     }));
 
     builder
-        .invoke_handler(tauri::generate_handler![kline_window, kline_is_maximized, kline_http_get])
+        .invoke_handler(tauri::generate_handler![
+            kline_window,
+            kline_is_maximized,
+            kline_http_get,
+            kline_http_request
+        ])
         .setup(|app| {
             #[cfg(debug_assertions)]
             if let Some(window) = app.get_webview_window("main") {

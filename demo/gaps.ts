@@ -48,8 +48,8 @@ export function findGaps(data: Candle[], count: number): Gap[] {
 }
 
 /** Fallbacks when the stylesheet does not define the gap variables. */
-const GAP_FILL_FALLBACK = "rgba(222, 227, 234, 0.22)";
-const GAP_TEXT_FALLBACK = "#cdd2d8";
+const GAP_FILL_FALLBACK = "rgba(222, 227, 234, 0.09)";
+const GAP_TEXT_FALLBACK = "#b6bcc4";
 
 function price(value: number): string {
   return value >= 1000 ? value.toFixed(2) : value >= 10 ? value.toFixed(2) : value.toFixed(3);

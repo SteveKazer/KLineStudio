@@ -2,8 +2,8 @@ import type { AdjustMode, PeriodSpec } from "./data";
 import type { Lang } from "./i18n";
 import type { IndicatorConfig } from "./indicators";
 import type { DataSourceConfig } from "./provider";
-import type { PivotPeriodChoice } from "./support-resistance";
 import type { Watchlist } from "./watchlist";
+import { httpRequest, type HttpText } from "./net";
 
 export type PaneSnapshot = {
   id: string;
@@ -15,8 +15,6 @@ export type PaneSnapshot = {
   adjust?: AdjustMode;
   indicators?: IndicatorConfig;
   srOn?: boolean;
-  /** Bar the floor pivots are measured on; older snapshots have no basis. */
-  srPeriod?: PivotPeriodChoice;
   drawings: unknown[];
   /** Drawings keyed by `symbol` (shared) or `symbol|periodId` (per period). */
   drawingsBySymbol?: Record<string, unknown[]>;
@@ -31,7 +29,6 @@ export type WorkbenchSettings = {
   gapsOn: boolean;
   gapCount: number;
   srOn: boolean;
-  srPeriod: PivotPeriodChoice;
   sidebarCollapsed: boolean;
 };
 
@@ -76,7 +73,7 @@ function authHeader(user: string, password: string): string {
 
 export async function webDavPut(config: WebDavConfig, snapshot: WorkspaceSnapshot): Promise<void> {
   if (!config.url.trim() || !config.path.trim()) throw new Error("URL/path required");
-  const res = await fetch(joinWebDavUrl(config.url, config.path), {
+  const res = await davRequest(joinWebDavUrl(config.url, config.path), {
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
@@ -89,13 +86,31 @@ export async function webDavPut(config: WebDavConfig, snapshot: WorkspaceSnapsho
 
 export async function webDavGet(config: WebDavConfig): Promise<WorkspaceSnapshot> {
   if (!config.url.trim() || !config.path.trim()) throw new Error("URL/path required");
-  const res = await fetch(joinWebDavUrl(config.url, config.path), {
+  const res = await davRequest(joinWebDavUrl(config.url, config.path), {
     method: "GET",
     headers: { Authorization: authHeader(config.user, config.password) },
   });
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-  const data: unknown = await res.json();
-  return parseSnapshot(data);
+  const text = await res.text();
+  return parseSnapshot(JSON.parse(text));
+}
+
+/**
+ * Where a WebDAV request actually goes.
+ *
+ *  - desktop shell: straight out through Rust, which has no same-origin policy;
+ *  - `npm run demo` dev server: the same request relayed through its own
+ *    origin, since a browser will not let the page read a cross-origin
+ *    PROPFIND / PUT answer that carries no `Access-Control-Allow-Origin`;
+ *  - a static page: direct, where a server without CORS headers is reported as
+ *    a CORS failure instead of silently doing nothing.
+ */
+function davTarget(url: string): string {
+  return __WEBDAV_PROXY__ ? `/__webdav?url=${encodeURIComponent(url)}` : url;
+}
+
+function davRequest(url: string, init: Parameters<typeof httpRequest>[1]): Promise<HttpText> {
+  return httpRequest(davTarget(url), init);
 }
 
 export type WebDavTestResult = {
@@ -127,12 +142,14 @@ export async function webDavTest(config: WebDavConfig): Promise<WebDavTestResult
   ];
   let last: WebDavTestResult = { ok: false, reason: "network" };
   for (const attempt of attempts) {
-    let res: Response;
+    let res: HttpText;
     try {
-      res = await fetch(base, { method: attempt.method, headers: { ...headers, ...attempt.extra } });
+      res = await davRequest(base, { method: attempt.method, headers: { ...headers, ...attempt.extra } });
     } catch {
       // A refused request is usually the server's CORS policy (or no network).
-      last = { ok: false, reason: "cors" };
+      // Inside the shell and behind the dev relay there is no CORS at all, so a
+      // throw here really is "nothing answered".
+      last = { ok: false, reason: __WEBDAV_PROXY__ ? "network" : "cors" };
       continue;
     }
     if (res.status === 401 || res.status === 403) return { ok: false, status: res.status, reason: "auth" };

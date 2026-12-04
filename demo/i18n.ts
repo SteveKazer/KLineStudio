@@ -98,7 +98,6 @@ const DICT: Record<Lang, Record<string, string>> = {
     titleImport: "从 JSON 恢复窗格、画线和自选",
     titleWebdav: "把整个工作区同步到自己的 WebDAV",
     titleSettings: "语言、数据源、WebDAV、导入导出和关于",
-    titlePivotPeriod: "轴心点用哪一根 K 线计算：自动＝日内用日 K、日线以上用本周期",
     titleContact: "反馈问题或联系作者",
     collapseSidebar: "折叠自选面板（鼠标移到左边缘可呼出）",
     expandSidebar: "呼出自选面板",
@@ -294,12 +293,7 @@ const DICT: Record<Lang, Record<string, string>> = {
 
     supportResistance: "支撑压力",
     srOn: "显示支撑压力位",
-    pivotPeriod: "轴心基准",
-    pivotAuto: "自动",
-    pivotDay: "日K",
-    pivotWeek: "周K",
-    pivotMonth: "月K",
-    srHint: "支撑压力就是经典轴心点（Floor Pivot）：只用上一根已收盘 K 线的最高、最低、收盘，一次算出七条线——轴心 P=(H+L+C)/3；压力 R1=2P−L、R2=P+(H−L)、R3=H+2(P−L)；支撑 S1=2P−H、S2=P−(H−L)、S3=L−2(H−P)。不做 20 根、30 根平均，也不找波段拐点。当天还没走完的 K 不参与计算：日内周期用上一个交易日的日 K，日线和周线用上一根已收盘的日 K / 周 K；顶上开关旁边的下拉可以选「周K」，那就是口袋贵金属的口径（上一周 H 3610.72 / L 3455.04 / C 3606.49 → 轴心 3557.42）。",
+    srHint: "支撑压力就是经典轴心点（Floor Pivot）：只用一根已收盘 K 线的最高、最低、收盘，一次算出七条线——轴心 P=(H+L+C)/3；压力 R1=2P−L、R2=P+(H−L)、R3=H+2(P−L)；支撑 S1=2P−H、S2=P−(H−L)、S3=L−2(H−P)。不做 20 根、30 根平均，也不找波段拐点。这根 K 线永远比当前周期大一级，否则七条线会挤成一条：分钟/小时看上一个交易日，日线看上一周，周线看上一月，月线看上一季，季线/半年/年线看上一整年。当天还没走完的 K 不参与计算。",
     resistance: "第{n}压力",
     support: "第{n}支撑",
 
@@ -430,7 +424,6 @@ const DICT: Record<Lang, Record<string, string>> = {
     titleImport: "Restore panes, drawings and watchlists from JSON",
     titleWebdav: "Sync the whole workbench to your WebDAV",
     titleSettings: "Language, data source, WebDAV, import/export and about",
-    titlePivotPeriod: "Bar the pivots are measured on: Auto uses the daily bar on intraday charts and the chart's own bar on daily and longer",
     titleContact: "Report an issue or contact the author",
     collapseSidebar: "Collapse watchlist (hover the left edge to reveal it)",
     expandSidebar: "Reveal watchlist",
@@ -626,12 +619,7 @@ const DICT: Record<Lang, Record<string, string>> = {
 
     supportResistance: "Support / resistance",
     srOn: "Show support/resistance",
-    pivotPeriod: "Pivot bar",
-    pivotAuto: "Auto",
-    pivotDay: "Daily",
-    pivotWeek: "Weekly",
-    pivotMonth: "Monthly",
-    srHint: "Support and resistance are classic floor pivots: the last completed bar of the pivot bar period alone gives all seven lines — P=(H+L+C)/3; R1=2P−L, R2=P+(H−L), R3=H+2(P−L); S1=2P−H, S2=P−(H−L), S3=L−2(H−P). Nothing is averaged over 20 or 30 bars and no swing points are searched. The bar still forming is never used: intraday charts measure the previous day's bar, daily and weekly charts their own last completed bar, and the selector next to the switch can pin the basis to weekly — which is what the pocket terminals use (last week H 3610.72 / L 3455.04 / C 3606.49 → pivot 3557.42).",
+    srHint: "Support and resistance are classic floor pivots: one completed bar alone gives all seven lines — P=(H+L+C)/3; R1=2P−L, R2=P+(H−L), R3=H+2(P−L); S1=2P−H, S2=P−(H−L), S3=L−2(H−P). Nothing is averaged over 20 or 30 bars and no swing points are searched. That bar is always one step coarser than the chart, otherwise the seven lines collapse into one: minutes and hours measure the previous trading day, daily measures the previous week, weekly the previous month, monthly the previous quarter, and quarterly / half-year / yearly the previous year. The bar still forming is never used.",
     resistance: "Resistance R{n}",
     support: "Support S{n}",
 

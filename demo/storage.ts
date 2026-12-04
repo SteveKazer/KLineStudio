@@ -2,6 +2,7 @@ import type { AdjustMode, PeriodSpec } from "./data";
 import type { Lang } from "./i18n";
 import type { IndicatorConfig } from "./indicators";
 import type { DataSourceConfig } from "./provider";
+import type { PivotPeriodChoice } from "./support-resistance";
 import type { Watchlist } from "./watchlist";
 
 export type PaneSnapshot = {
@@ -14,7 +15,8 @@ export type PaneSnapshot = {
   adjust?: AdjustMode;
   indicators?: IndicatorConfig;
   srOn?: boolean;
-  srCount?: number;
+  /** Bar the floor pivots are measured on; older snapshots have no basis. */
+  srPeriod?: PivotPeriodChoice;
   drawings: unknown[];
   /** Drawings keyed by `symbol` (shared) or `symbol|periodId` (per period). */
   drawingsBySymbol?: Record<string, unknown[]>;
@@ -29,7 +31,7 @@ export type WorkbenchSettings = {
   gapsOn: boolean;
   gapCount: number;
   srOn: boolean;
-  srCount: number;
+  srPeriod: PivotPeriodChoice;
   sidebarCollapsed: boolean;
 };
 

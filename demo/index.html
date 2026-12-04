@@ -26,6 +26,12 @@
     </div>
     <div class="ctl-group" data-i18n-title="titleSupport">
       <label class="btn"><input type="checkbox" id="sr-on" checked /><span data-i18n="supportResistance"></span></label>
+      <label class="btn" data-i18n-title="titlePivotPeriod"><select id="sr-period">
+        <option value="auto" data-i18n="pivotAuto"></option>
+        <option value="day" data-i18n="pivotDay"></option>
+        <option value="week" selected data-i18n="pivotWeek"></option>
+        <option value="month" data-i18n="pivotMonth"></option>
+      </select></label>
     </div>
     <button id="indicator-btn" class="btn" data-i18n-title="titleIndicators"><span data-i18n="indicators"></span></button>
     <label class="btn chn-ctl" data-i18n-title="titleAdjust"><span data-i18n="adjust"></span><select id="adjust-select">

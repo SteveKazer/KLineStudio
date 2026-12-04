@@ -99,17 +99,18 @@ volume-based tools, shapes, text and notes). List: [docs/TOOLS.md](docs/TOOLS.md
 > East Money / Tencent and the status bar says so, so the pane never goes
 > blank.
 >
-> **Support / resistance:** two separate ideas, because they answer different
-> questions. Levels are **swing points** — a bar whose low is under the lows of
-> the three bars on each side (three per side, the usual default) — clustered
-> by price, with the nearest cluster on each side of the last close becoming
-> 第一压力 / 第一支撑 (`demo/support-resistance.ts`). The window is 25 bars on
-> minute periods, 35 on hourly, 50 on daily and above. The grey **pivot** is
-> the classic floor pivot of the *previous completed* bar, `(H+L+C)/3` — using
-> a 20-bar range instead is what made our number disagree with the pocket
-> terminals by ~50 points. Numbers are plain text just outside their line, no
-> box and no border, and a label that would cover a stroke is skipped rather
-> than drawn on top of it.
+> **Support / resistance:** classic floor pivots — seven fixed lines from one
+> bar, the last *completed* bar of the pivot period
+> (`demo/support-resistance.ts`): `P=(H+L+C)/3`, `R1=2P−L`, `R2=P+(H−L)`,
+> `R3=H+2(P−L)`, `S1=2P−H`, `S2=P−(H−L)`, `S3=L−2(H−P)`. Nothing is averaged
+> over a 20- or 30-bar window and no swing points are searched. The bar still
+> forming is never an input, so an intraday chart measures the previous day and
+> a daily chart its previous completed bar; the selector beside the switch pins
+> the basis to daily / weekly / monthly. The pocket terminals run a **weekly**
+> basis — last week's H 3610.72 / L 3455.04 / C 3606.49 gives their pivot
+> 3557.42 for 2026-12-04, where a daily basis gives 3662.42. Labels are plain
+> text just above their line, no box and no border; a label that would cover a
+> stroke is skipped rather than drawn on top of it.
 >
 > **Why the desktop build fetches from Rust:** neither East Money's `push2*`
 > hosts nor `qt.gtimg.cn` send `Access-Control-Allow-Origin`, so a webview

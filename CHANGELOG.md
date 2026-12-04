@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed (fork, round 12c) — 1.1.3
+
+- **缺口标注跟着带子走。** The gap band thins as later bars trade back into it
+  (回补打薄), but the printed range still showed the original gap — a band
+  narrowed to 12.00–12.10 labelled 12.00–12.50. The label now prints the
+  still-unfilled interval, so the numbers and the drawn band always agree.
+  When the gap is untouched the two are identical anyway.
+
 ### Fixed (fork, round 12b) — 1.1.2
 
 - **移入子面板跑到了屏幕上方。** The submenu panel was positioned in menu

@@ -4,7 +4,7 @@ import type { Candle } from "./data";
 export type Gap = {
   start: Time;
   end: Time;
-  /** The gap as it jumped: what the label prints. */
+  /** The gap as it jumped — the original edges the remaining band is measured against. */
   top: number;
   bottom: number;
   /** What later bars have left of it — the band that is actually drawn. */
@@ -20,8 +20,8 @@ export type Gap = {
  *  down into an up-gap eats the band from the top, a bar rising into a
  *  down-gap eats it from the bottom. Once the *whole* band is traded over the
  *  gap is closed and disappears from the chart, exactly like East Money. The
- *  printed range stays the original one, so the numbers keep telling what the
- *  gap was while the band tells what is left of it. */
+ *  printed range follows the band: it shows the interval that is still
+ *  unfilled, so the numbers and the drawn band always say the same thing. */
 export function findGaps(data: Candle[], count: number): Gap[] {
   const gaps: Gap[] = [];
   for (let i = 1; i < data.length; i++) {
@@ -81,7 +81,8 @@ function labelWidth(text: string): number {
  * Light grey gap bands over the candles, East Money style: the band runs from
  * the jumping bar to the newest bar, as tall as what later bars have left of
  * the gap (回补打薄), with plain numbers written to its left stating the
- * original range (no box, no border). Fully filled gaps are dropped.
+ * still-unfilled interval — the band's own range. Fully filled gaps are
+ * dropped.
  */
 export class GapOverlay {
   private data: Candle[] = [];
@@ -176,8 +177,11 @@ export class GapOverlay {
 
       // East Money writes the numbers at the band's top-left corner, just
       // outside it. Anchoring there instead of vertically centred on the left
-      // edge keeps the tag off the candles that lead into the gap.
-      const text = `${price(gap.bottom)}-${price(gap.top)}`;
+      // edge keeps the tag off the candles that lead into the gap. The range
+      // follows the band: it is the interval still left unfilled.
+      const drawnLow = gap.direction === "up" ? gap.bottom : gap.remainBottom;
+      const drawnHigh = gap.direction === "up" ? gap.remainTop : gap.top;
+      const text = `${price(drawnLow)}-${price(drawnHigh)}`;
       const w = labelWidth(text);
       let tagX = left + 2;
       let tagY = bandTop - 13;

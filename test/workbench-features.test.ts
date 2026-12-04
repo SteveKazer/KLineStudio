@@ -68,9 +68,9 @@ describe("gap detection", () => {
     ];
     const gaps = findGaps(data, 2);
     expect(gaps).toHaveLength(1);
-    // The printed range stays the original gap…
+    // The original edges stay on the record for reference…
     expect(gaps[0]).toMatchObject({ top: 12.5, bottom: 12 });
-    // …while the drawn band is only the part still open.
+    // …and both the drawn band and the printed range are the part still open.
     expect(gaps[0]).toMatchObject({ remainTop: 12.1, remainBottom: 12 });
   });
 

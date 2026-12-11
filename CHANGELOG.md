@@ -5,7 +5,51 @@
 > Entries cover this fork only; the upstream history lives in the original
 > repository. **Bilingual zh/en from 1.1.4 on.**
 
-## Unreleased
+## 1.1.4
+
+### Fixed
+
+- **通道填充色跟随线颜色。** 切换线颜色时，通道/带子的填充色一起变；
+  单独改背景色仍然只改填充。**Channel fill follows the line colour** —
+  switching the stroke recolours the band; a deliberate 背景色 edit still
+  sets the fill on its own.
+- **端点圆圈跟随线颜色。** 选中/悬停时的锚点圆圈之前固定 TV 蓝，现在与
+  画线同色。**Endpoint handles follow the line colour** instead of a fixed
+  TV blue.
+- **自动更新按安装形态分流。** 便携版检测更新后直接给出便携包下载链接，
+  安装版保持跳转发布页。Rust 端新增 `kline_app_kind`（以安装目录是否存在
+  `uninstall.exe` 判断）。**Update check splits portable vs installer:** the
+  portable exe links its own asset directly, the installer keeps the
+  release-page jump.
+- **悬浮日期改为中国习惯。** 轴与十字线标签一致：日线 2021年8月23日，
+  盘中 2021年8月23日 09:31（轴刻度同步改为 年/月/日/时刻）。
+  **Dates print in Chinese style** on both the axis and the crosshair label.
+- **签名说明。** 安装包暂时不做代码签名：Windows SmartScreen 提示时点
+  "更多信息 → 仍要运行"。**Signing is deferred**; SmartScreen's
+  "More info → Run anyway" is expected for now.
+
+### Added
+
+- **悬浮 K 线 OHLC 读数（东财样式）。** 图表左上角显示 开 / 高 / 低 / 收 /
+  涨跌幅，跟随十字线，离开后显示最新一根；每项相对昨收着色。
+  **East Money-style OHLC readout** at the chart's top-left, following the
+  crosshair and falling back to the latest bar.
+- **自选面板实时价格列。** 每行在涨跌幅左边显示最新价，面板加宽到 288px。
+  **Latest-price column** in the watchlist, left of the change stack; the
+  panel widened to 288px.
+
+### Changed
+
+- **选中工具条可拖动。** 按住空白处拖走，不再遮挡正在编辑的线。
+  **The selection toolbar is draggable** by its frame, so it never covers
+  the line being edited.
+- **指标 / 支撑压力切换移到窗口底部。** 每个窗格底部一条指标栏
+  （指标｜恢复默认｜各指标开关｜支撑压力｜更多），顶栏对应控件移除；
+  "更多"打开参数对话框。**Indicator and 支撑压力 toggles moved to a
+  bottom bar** per pane, east-money style.
+- **周期切换横向排布在窗口上方。** 下拉框换成横向按钮条（1分…年线），
+  自定义周期仍在条尾。**Periods are a horizontal button strip** under the
+  pane header instead of a dropdown.
 
 ### Fixed (fork, round 12c) — 1.1.3
 

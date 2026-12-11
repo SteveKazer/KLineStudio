@@ -34,6 +34,25 @@ fn kline_is_maximized(window: WebviewWindow) -> bool {
     window.is_maximized().unwrap_or(false)
 }
 
+/// "portable" (single-file exe) or "installer" (NSIS setup), so the update
+/// check can offer the right download. Detection is filesystem-only: the NSIS
+/// install always drops `uninstall.exe` next to the app, and the portable exe
+/// lives wherever the user put it — no registry reads, no extra crates.
+#[tauri::command]
+fn kline_app_kind() -> &'static str {
+    if !cfg!(windows) {
+        return "installer";
+    }
+    match std::env::current_exe() {
+        Ok(exe) => exe
+            .parent()
+            .map(|dir| dir.join("uninstall.exe").is_file())
+            .map(|installed| if installed { "installer" } else { "portable" })
+            .unwrap_or("portable"),
+        Err(_) => "portable",
+    }
+}
+
 /// One HTTP answer, in the shape the page's transport already understands.
 #[derive(Serialize)]
 struct HttpText {
@@ -185,6 +204,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             kline_window,
             kline_is_maximized,
+            kline_app_kind,
             kline_http_get,
             kline_http_request
         ])

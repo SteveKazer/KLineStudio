@@ -23,6 +23,9 @@ export type AnchorStyle = {
   selected: boolean;
   /** Index of the hovered anchor in its anchors item (TV 20% halo), or -1. */
   hovered?: number;
+  /** Ring colour: the owner drawing's line colour. Falls back to the TV blue
+   *  for scenes without an owner colour (locked-anchor overlays pass one). */
+  color?: string;
 };
 
 export type CanvasSceneOptions = {
@@ -362,11 +365,13 @@ function drawGlyph(ctx: Ctx, it: Extract<SceneItem, { t: "glyph" }>, o: CanvasSc
  *  the hovered anchor gets a 3px ring at 20% just outside. */
 function drawAnchors(ctx: Ctx, pts: Pt[], squares: readonly number[] | undefined, a: AnchorStyle): void {
   const sw = a.selected ? 2 : 1;
+  // The ring follows the drawing's line colour; the halo is a 20% wash of it.
+  const ringColor = a.color ?? TV_ANCHOR_COLOR;
   pts.forEach((p, i) => {
     const square = !!squares?.includes(i);
     ctx.save();
     if (a.hovered === i) {
-      ctx.strokeStyle = withAlpha(TV_ANCHOR_COLOR, 0.2);
+      ctx.strokeStyle = withAlpha(ringColor, 0.2);
       ctx.lineWidth = 3;
       const ring = new Path2D();
       if (square) roundRect(ring, p.x - HANDLE_RADIUS - 1.5, p.y - HANDLE_RADIUS - 1.5, 2 * HANDLE_RADIUS + 3, 2 * HANDLE_RADIUS + 3, 4.5, 4.5);
@@ -380,7 +385,7 @@ function drawAnchors(ctx: Ctx, pts: Pt[], squares: readonly number[] | undefined
     } else body.arc(p.x, p.y, HANDLE_RADIUS - sw / 2, 0, Math.PI * 2);
     ctx.fillStyle = a.fillAt(p.y);
     ctx.fill(body);
-    ctx.strokeStyle = TV_ANCHOR_COLOR;
+    ctx.strokeStyle = ringColor;
     ctx.lineWidth = sw;
     ctx.stroke(body);
     ctx.restore();

@@ -148,9 +148,9 @@ body.desktop #top { min-height: 40px; padding-top: 4px; padding-bottom: 4px; }
 .btn select:focus, .chn-ctl input:focus, input:focus { outline: none; border-color: var(--accent); }
 
 #main { flex: 1; display: flex; min-height: 0; position: relative; }
-#sidebar { width: 248px; flex: none; display: flex; flex-direction: column; border-right: 4px solid var(--divider); background: var(--bg); }
+#sidebar { width: 288px; flex: none; display: flex; flex-direction: column; border-right: 4px solid var(--divider); background: var(--bg); }
 #main.side-collapsed #sidebar { width: 0; border-right: 0; overflow: hidden; }
-#main.side-peek #sidebar { position: absolute; z-index: 25; top: 0; bottom: 0; left: 0; width: 248px; border-right: 4px solid var(--divider); box-shadow: 4px 0 18px var(--shadow); }
+#main.side-peek #sidebar { position: absolute; z-index: 25; top: 0; bottom: 0; left: 0; width: 288px; border-right: 4px solid var(--divider); box-shadow: 4px 0 18px var(--shadow); }
 #sidebar-edge { display: none; width: 6px; flex: none; cursor: pointer; background: var(--input-bg); border-right: 1px solid var(--line); }
 #main.side-collapsed #sidebar-edge { display: block; }
 #main.side-peek #sidebar-edge { display: none; }
@@ -178,12 +178,14 @@ body.group-drag-active, body.group-drag-active * { cursor: grabbing !important; 
 .watch-symbol:hover { background: var(--hover); }
 .watch-symbol.active { color: var(--accent); background: rgba(41,98,255,.12); }
 .watch-symbol .code { flex: none; width: 50px; font-weight: 600; font-variant-numeric: tabular-nums; }
-/* Today's change: amount on top, percent under it, so the row stays one line
- * tall while both numbers remain readable in a 248px panel. */
-.watch-symbol .quote { flex: none; display: flex; flex-direction: column; align-items: flex-end; line-height: 1.1; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); }
+/* Latest price sits left of the change stack (涨跌幅), one line per number so
+ * the row stays a single line tall. */
+.watch-symbol .quote { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; line-height: 1.1; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); margin-left: auto; }
+.watch-symbol .quote .px { font-size: 12px; font-weight: 600; }
+.watch-symbol .quote .chg-col { display: flex; flex-direction: column; align-items: flex-end; }
 .watch-symbol .quote b { font-size: 11px; font-weight: 600; }
-.watch-symbol .quote.up b, .watch-symbol .quote.up { color: var(--up); }
-.watch-symbol .quote.down b, .watch-symbol .quote.down { color: var(--down); }
+.watch-symbol .quote.up .px, .watch-symbol .quote.up .chg, .watch-symbol .quote.up .amt, .watch-symbol .quote.up { color: var(--up); }
+.watch-symbol .quote.down .px, .watch-symbol .quote.down .chg, .watch-symbol .quote.down .amt, .watch-symbol .quote.down { color: var(--down); }
 /* Kept on screen at all times (a hidden-on-hover delete reads as a missing
  * button); muted so it never competes with the numbers next to it. */
 .watch-symbol .del { width: 18px; height: 18px; flex: none; border: 0; border-radius: 3px; background: none; color: var(--muted); font-size: 13px; line-height: 1; cursor: pointer; padding: 0; opacity: .55; }
@@ -239,15 +241,31 @@ body.group-drag-active, body.group-drag-active * { cursor: grabbing !important; 
 .pane-header .chart-star.on { color: #f5c542; }
 .pane-header .close-pane { width: 24px; height: 24px; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; flex: none; }
 .pane-header .close-pane:hover { background: var(--hover); color: var(--text); }
-.pane-header .custom-period { display: none; align-items: center; gap: 4px; }
-.pane-header .custom-period.show { display: inline-flex; }
-.pane-header .custom-period input { width: 46px; }
+/* Period strip: one button per preset, horizontal (东财 style), with the
+ * custom input row only visible when the pane is on a custom period. */
+.periodbar { display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 6px; border-bottom: 1px solid var(--line); overflow-x: auto; flex: none; }
+.periodbar .pbtn { height: 22px; padding: 0 8px; border: 0; border-radius: 4px; background: none; color: var(--text); cursor: pointer; font-size: 12px; white-space: nowrap; flex: none; }
+.periodbar .pbtn:hover { background: var(--hover); }
+.periodbar .pbtn.active { color: var(--accent); background: rgba(41, 98, 255, .12); font-weight: 600; }
+.periodbar .custom-period { display: none; align-items: center; gap: 4px; margin-left: 6px; }
+.periodbar .custom-period.show { display: inline-flex; }
+.periodbar .custom-period input, .periodbar .custom-period select { height: 22px; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--menu); color: var(--text); }
+.periodbar .custom-period input { width: 44px; }
 .pane-chart { flex: 1; min-height: 0; position: relative; }
 .chart { position: absolute; inset: 0; z-index: 1; }
 /* Above the chart canvases (which sit on their own z-index), below the legend
  * and the selection toolbar. */
 .gap-layer { position: absolute; inset: 0; z-index: 3; pointer-events: none; overflow: hidden; }
-.chart-legend { position: absolute; z-index: 8; top: 6px; left: 8px; display: flex; flex-direction: column; gap: 2px; max-width: calc(100% - 150px); padding: 4px 7px; border-radius: 4px; background: var(--legend-bg); font-size: 11px; line-height: 1.45; color: var(--muted); pointer-events: none; }
+/* 东财 OHLC readout: the hovered bar's 开 / 高 / 低 / 收 / 涨跌幅, top-left,
+ * above the indicator legend (which starts a row lower). */
+.ohlc-bar { position: absolute; z-index: 8; top: 6px; left: 8px; max-width: calc(100% - 150px); padding: 3px 7px; border-radius: 4px; background: var(--legend-bg); font-size: 11px; line-height: 1.45; color: var(--muted); pointer-events: none; }
+.ohlc-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ohlc-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.ohlc-item .ohlc-label { font-style: normal; color: var(--muted); }
+.ohlc-item b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
+.ohlc-item.up b { color: var(--up); }
+.ohlc-item.down b { color: var(--down); }
+.chart-legend { position: absolute; z-index: 8; top: 32px; left: 8px; display: flex; flex-direction: column; gap: 2px; max-width: calc(100% - 150px); padding: 4px 7px; border-radius: 4px; background: var(--legend-bg); font-size: 11px; line-height: 1.45; color: var(--muted); pointer-events: none; }
 .chart-legend:empty { display: none; }
 .legend-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 /* Indicator legend blocks: pane 0 renders inside .chart-legend, every
@@ -261,12 +279,20 @@ body.group-drag-active, body.group-drag-active * { cursor: grabbing !important; 
 .legend-item i { width: 6px; height: 6px; border-radius: 1px; flex: none; }
 .legend-name { color: var(--muted); }
 .legend-item b { color: var(--text); font-weight: 500; }
-.selbar { position: absolute; z-index: 10; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 3px; background: var(--menu); border-radius: 6px; box-shadow: 0 2px 10px var(--shadow); }
+.selbar { position: absolute; z-index: 10; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 3px; background: var(--menu); border-radius: 6px; box-shadow: 0 2px 10px var(--shadow); cursor: move; }
 /* The toolbar exists only while a line is selected: `display:flex` above would
  * otherwise defeat the `hidden` attribute and leave an empty blob on the chart. */
 .selbar[hidden], .selbar:empty { display: none; }
-.selbar .title { padding: 0 10px; color: var(--muted); white-space: nowrap; }
-.selbar .tool { width: 34px; height: 30px; }
+.selbar .title { padding: 0 10px; color: var(--muted); white-space: nowrap; cursor: move; }
+.selbar .tool { width: 34px; height: 30px; cursor: pointer; }
+/* Bottom indicator bar (东财 style): 指标 | 恢复默认 | toggles | 支撑压力 | 更多. */
+.indbar { display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 6px; border-top: 1px solid var(--line); overflow-x: auto; flex: none; }
+.indbar::-webkit-scrollbar { height: 4px; }
+.indbar-tag { color: var(--muted); font-size: 12px; padding: 0 6px 0 2px; flex: none; font-weight: 600; }
+.ind-btn { height: 22px; padding: 0 8px; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; font-size: 12px; white-space: nowrap; flex: none; }
+.ind-btn:hover { background: var(--hover); color: var(--text); }
+.ind-btn.active { color: var(--accent); background: rgba(41, 98, 255, .12); font-weight: 600; }
+.indbar-sep { width: 1px; height: 14px; background: var(--line); margin: 0 4px; flex: none; }
 .editor { position: absolute; z-index: 15; min-width: 140px; min-height: 30px; padding: 4px 6px; background: var(--menu); color: var(--text); border: 1px solid var(--accent); border-radius: 4px; outline: none; font: 14px var(--font); resize: both; }
 
 #flyout { position: absolute; z-index: 30; min-width: 250px; max-height: calc(100% - 12px); overflow-y: auto; padding: 6px 0; background: var(--menu); border-radius: 6px; box-shadow: 0 2px 4px var(--shadow), 0 8px 24px var(--shadow); }

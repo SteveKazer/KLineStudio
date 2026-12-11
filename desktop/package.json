@@ -1,6 +1,6 @@
 {
   "name": "kline-workbench",
-  "version": "1.1.0",
+  "version": "1.1.4",
   "description": "K-line drawing workbench desktop app",
   "main": "main.js",
   "author": "SteveKazer",

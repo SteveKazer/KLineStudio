@@ -475,8 +475,8 @@ export class DrawingManager {
   /** Every visible drawing, then the placement preview, as scenes in pane
    *  coordinates, with the anchor state of their drawing (TV ring stroke 2
    *  when selected, the hovered anchor's halo). */
-  scenes(w: number, h: number): { scene: Scene; selected: boolean; hoveredAnchor: number }[] {
-    const out: { scene: Scene; selected: boolean; hoveredAnchor: number }[] = [];
+  scenes(w: number, h: number): { scene: Scene; selected: boolean; hoveredAnchor: number; color?: string }[] {
+    const out: { scene: Scene; selected: boolean; hoveredAnchor: number; color?: string }[] = [];
     const c = this.coords;
     const pane = { w, h };
     for (const d of this.list) {
@@ -490,7 +490,7 @@ export class DrawingManager {
       const active = sel || (hov && !this.spec);
       const tableUi = d.kind === "table" && sel && this.tableUi?.id === d.id ? this.tableUi : null;
       const scene = sceneOf(d, pts, { w, h, coords: c, selected: active && !d.locked, hovered: hov, textSelected: sel, tableUi });
-      out.push({ scene, selected: sel, hoveredAnchor: hov ? this.hovered!.anchor : -1 });
+      out.push({ scene, selected: sel, hoveredAnchor: hov ? this.hovered!.anchor : -1, color: d.style.color });
       if (sel && d.locked) out.push({ scene: sceneLockedAnchors(pts, d.style.color), selected: sel, hoveredAnchor: -1 });
     }
     const p = this.previewScene(w, h);
@@ -1366,7 +1366,7 @@ class DrawingsPrimitive implements ISeriesPrimitive<Time> {
       const fillAt = (y: number) => this.m.backgroundAt(y, h);
       const onAsyncLoad = () => this.requestUpdate();
       for (const s of this.m.scenes(w, h)) {
-        drawScene(ctx, s.scene, { fontFamily: family, anchors: { fillAt, selected: s.selected, hovered: s.hoveredAnchor }, onAsyncLoad });
+        drawScene(ctx, s.scene, { fontFamily: family, anchors: { fillAt, selected: s.selected, hovered: s.hoveredAnchor, color: s.color }, onAsyncLoad });
       }
       ctx.restore();
     });

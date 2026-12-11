@@ -97,13 +97,15 @@ type Pane = {
   srBasis: Candle[];
   srGrain: PivotGrain;
   symbolSelect: HTMLSelectElement;
-  periodSelect: HTMLSelectElement;
+  periodBar: HTMLElement;
   customWrap: HTMLElement;
   customNum: HTMLInputElement;
   customUnit: HTMLSelectElement;
   applyBtn: HTMLButtonElement;
   chartNameEl: HTMLElement;
   chartStar: HTMLButtonElement;
+  ohlcEl: HTMLElement;
+  indbar: HTMLElement;
   legendEl: HTMLElement;
   selbar: HTMLElement;
   editor: HTMLTextAreaElement;
@@ -111,7 +113,9 @@ type Pane = {
   applyInvert: () => void;
   applyGaps: () => void;
   applyIndicators: () => void;
+  applyOhlc: (time?: unknown) => void;
   applySR: () => void;
+  refreshIndBar: () => void;
   loadSrBasis: () => Promise<void>;
   snapshot: () => PaneSnapshot;
 };
@@ -190,11 +194,16 @@ let restoring = false;
 let resetting = false;
 /** Set by wireShell: opens the settings dialog on a given tab (also used by #settings). */
 let openSettings: ((pane?: string) => void) | null = null;
+/** Set by wireIndicators: opens the indicator parameter dialog for the active pane. */
+let openIndicatorDialog: (() => void) | null = null;
 
 let magnetMode: Exclude<MagnetMode, "off"> = "weak";
 let magnetOn = false;
 let keep = false;
 let channelCount = 2;
+/** Default 支撑压力 state for new panes (was the header checkbox; the toggle
+ *  now lives on the bottom indicator bar of every pane). */
+let defaultSrOn = true;
 let sidebarCollapsed = prefs.sidebarCollapsed;
 let peekTimer = 0;
 /** Last press position, so prompts can open next to the button that asked. */
@@ -656,16 +665,19 @@ function refreshChartMeta(pane: Pane): void {
 function refreshPaneHeader(pane: Pane, index = 1): void {
   pane.root.dataset.pane = String(index);
   refreshChartMeta(pane);
-  pane.periodSelect.replaceChildren(
+  // One button per preset, active one highlighted; the custom input row only
+  // shows when the pane is on a custom period.
+  pane.periodBar.replaceChildren(
     ...PRESET_PERIODS.map((p) => {
-      const o = el("option", "", periodLabel(lang, p));
-      o.value = p.id;
-      return o;
+      const b = el("button", `pbtn${p.id === pane.state.period.id ? " active" : ""}`, periodLabel(lang, p));
+      b.type = "button";
+      b.title = periodLabel(lang, p);
+      b.onclick = () => setPanePeriod(pane, periodFromId(p.id));
+      return b;
     }),
-    Object.assign(el("option", "", t(lang, "custom")), { value: "custom" }),
   );
+  pane.periodBar.append(pane.customWrap);
   const preset = PRESET_PERIODS.some((p) => p.id === pane.state.period.id);
-  pane.periodSelect.value = preset ? pane.state.period.id : "custom";
   pane.customWrap.classList.toggle("show", !preset);
   pane.customNum.value = String(pane.state.period.count);
   pane.customUnit.replaceChildren(...unitOptions(lang).map(([value, label]) => {
@@ -959,20 +971,24 @@ function ensureName(code: string): void {
   })();
 }
 
-/** Today's quotes for the watchlist rows (price change + percent). */
+/** Today's quotes for the watchlist rows (price + price change + percent). */
 let quotes = new Map<string, Quote>();
 let quotesSeq = 0;
+const QUOTE_FMT = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 /** Quote cells of the rows on screen, so a refresh only rewrites the numbers
  *  instead of rebuilding the whole panel (and dropping its scroll position). */
 const quoteCells = new Map<string, HTMLElement>();
 
+/** Latest price (left of the change stack) and change columns of a row. */
 function paintQuote(symbol: string, box: HTMLElement): void {
   const quote = quotes.get(symbol);
   box.className = `quote${!quote ? "" : quote.change > 0 ? " up" : quote.change < 0 ? " down" : ""}`;
   box.replaceChildren();
   if (!quote) return;
   const sign = quote.change > 0 ? "+" : "";
-  box.append(el("b", "", `${sign}${quote.percent.toFixed(2)}%`), el("span", "amt", `${sign}${quote.change.toFixed(2)}`));
+  const stack = el("span", "chg-col");
+  stack.append(el("span", "chg", `${sign}${quote.percent.toFixed(2)}%`), el("span", "amt", `${sign}${quote.change.toFixed(2)}`));
+  box.append(el("b", "px", QUOTE_FMT.format(quote.price)), stack);
   box.title = quoteText(quote);
 }
 
@@ -1405,8 +1421,10 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   const header = el("div", "pane-header");
   const symbolSelect = el("select", "symbol-select");
   symbolSelect.title = t(lang, "symbol");
-  const periodSelect = el("select", "period-select");
-  periodSelect.title = t(lang, "period");
+  // Periods sit in their own horizontal strip under the header (东财 style:
+  // every preset is a click, no dropdown round trip). Custom periods stay at
+  // the right end of the same strip.
+  const periodBar = el("div", "periodbar");
   const customWrap = el("label", "custom-period");
   customWrap.title = t(lang, "customPeriodTitle");
   const customNum = el("input");
@@ -1418,6 +1436,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   const applyBtn = el("button", "btn", t(lang, "apply"));
   applyBtn.type = "button";
   customWrap.append(customNum, customUnit, applyBtn);
+  periodBar.append(customWrap);
 
   const chartNameEl = el("span", "chart-name");
   const chartStar = el("button", "chart-star", "☆");
@@ -1426,13 +1445,16 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   paneMeta.append(chartNameEl, chartStar);
   const closeBtn = el("button", "close-pane", "×");
   closeBtn.title = t(lang, "removePane");
-  header.append(symbolSelect, periodSelect, customWrap, paneMeta, closeBtn);
+  header.append(symbolSelect, paneMeta, closeBtn);
 
   const chartWrap = el("div", "pane-chart");
   const chartEl = el("div", "chart");
   const gapLayer = el("div", "gap-layer");
   const srLayerEl = el("div", "sr-layer");
   const priceTagEl = el("div", "pt-layer");
+  // 东财 style OHLC readout: the hovered bar's 开 / 高 / 低 / 收 / 涨跌幅,
+  // falling back to the latest bar when the crosshair leaves the chart.
+  const ohlcEl = el("div", "ohlc-bar");
   const legendEl = el("div", "chart-legend");
   // No `hidden`: the legend hides itself while empty (`:empty { display: none }`)
   // and the indicator layer fills it as soon as an overlay is switched on.
@@ -1441,8 +1463,11 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   const editor = el("textarea", "editor");
   editor.hidden = true;
   editor.spellcheck = false;
-  chartWrap.append(chartEl, gapLayer, srLayerEl, priceTagEl, legendEl, selbar, editor);
-  root.append(header, chartWrap);
+  // Bottom indicator bar (指标 / 恢复默认 / every toggle / 支撑压力 / 更多),
+  // where the time axis area used to end; the chart's own axis sits above it.
+  const indbar = el("div", "indbar");
+  chartWrap.append(chartEl, gapLayer, srLayerEl, priceTagEl, ohlcEl, legendEl, selbar, editor);
+  root.append(header, periodBar, chartWrap, indbar);
   $("workspace").append(root);
 
   const state: PaneState = {
@@ -1453,7 +1478,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     gapCount: Math.max(1, Math.min(3, initial?.gapCount ?? 3)),
     adjust: ADJUST_MODES.includes(initial?.adjust as AdjustMode) ? initial!.adjust as AdjustMode : "none",
     indicators: normalizeIndicators(initial?.indicators ?? defaultIndicators()),
-    srOn: initial?.srOn ?? $<HTMLInputElement>("sr-on").checked,
+    srOn: initial?.srOn ?? defaultSrOn,
   };
   const drawingsBySymbol = new Map<string, unknown[]>();
   if (initial?.drawings?.length) drawingsBySymbol.set(drawingKey(state.symbol, state.period), initial.drawings);
@@ -1473,11 +1498,49 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   }
   symbolSelect.value = state.symbol;
 
+  /** 中国习惯的日期显示（轴 + 悬浮标签一致）：日线 2021年8月23日，
+   *  盘中 2021年8月23日 09:31。The stamps are true instants (see `utcSeconds`
+   *  in eastmoney.ts) while lightweight-charts prints UTC, so the wall-clock
+   *  parts are read with the *local* getters — a UTC+8 desktop then sees the
+   *  same 09:31 the quote feed talks about, on the axis and the crosshair. */
+  const cnParts = (time: unknown): { y: number; mo: number; d: number; hh: number; mm: number } | null => {
+    if (time == null) return null;
+    if (typeof time === "object") {
+      const b = time as { year: number; month: number; day: number };
+      return { y: b.year, mo: b.month, d: b.day, hh: 0, mm: 0 };
+    }
+    const n = Number(time);
+    if (!Number.isFinite(n)) return null;
+    const dt = new Date(n * 1000);
+    return { y: dt.getFullYear(), mo: dt.getMonth() + 1, d: dt.getDate(), hh: dt.getHours(), mm: dt.getMinutes() };
+  };
+  const intraday = state.period.unit === "m" || state.period.unit === "h";
+  const pad2 = (n: number): string => String(n).padStart(2, "0");
+  const cnCrosshair = (time: unknown): string => {
+    const p = cnParts(time);
+    if (!p) return "";
+    const date = `${p.y}年${p.mo}月${p.d}日`;
+    return intraday && (p.hh !== 0 || p.mm !== 0) ? `${date} ${pad2(p.hh)}:${pad2(p.mm)}` : date;
+  };
+  const cnTick = (time: unknown, tickMarkType: number): string => {
+    const p = cnParts(time);
+    if (!p) return "";
+    // TickMarkType: 0 年 1 月 2 日 3 时间 4 带秒时间 — compact like 东财.
+    if (tickMarkType === 0) return `${p.y}年`;
+    if (tickMarkType === 1) return `${p.mo}月`;
+    if (tickMarkType === 3) return `${pad2(p.hh)}:${pad2(p.mm)}`;
+    if (tickMarkType === 4) return `${pad2(p.hh)}:${pad2(p.mm)}:00`;
+    return `${p.mo}月${p.d}日`;
+  };
+
   const chart = createChart(chartEl, {
     autoSize: true,
     ...chartTheme(),
+    localization: lang === "zh" ? { timeFormatter: cnCrosshair } : {},
     rightPriceScale: { ...chartTheme().rightPriceScale, invertScale: state.invert },
-    timeScale: { ...chartTheme().timeScale, rightOffset: 12 },
+    timeScale: lang === "zh"
+      ? { ...chartTheme().timeScale, rightOffset: 12, tickMarkFormatter: cnTick }
+      : { ...chartTheme().timeScale, rightOffset: 12 },
   });
   const series = chart.addSeries(CandlestickSeries, {
     upColor: "#f23645", downColor: "#089981", borderVisible: false,
@@ -1510,13 +1573,97 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   // carry the overlays, each oscillator legend sits in its own pane.
   chart.subscribeCrosshairMove((param) => {
     indicatorLayer.refreshLegendValues(param.time, lang);
+    updateOhlc(param.time);
   });
+
+  /** 东财 readout: 开 / 高 / 低 / 收 of the hovered (or latest) bar, each
+   *  coloured against the previous close, plus the 涨跌幅. */
+  const ohlcFmt = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const updateOhlc = (time?: unknown): void => {
+    const candles = pane.candles;
+    if (!candles.length) { ohlcEl.replaceChildren(); return; }
+    let idx = candles.length - 1;
+    if (time != null) {
+      const found = candles.findIndex((c) => Number(c.time) === Number(time));
+      if (found >= 0) idx = found;
+    }
+    const c = candles[idx];
+    const prev = idx > 0 ? Number(candles[idx - 1].close) : Number(c.open);
+    const chg = Number(c.close) - prev;
+    const pct = prev !== 0 ? (chg / prev) * 100 : 0;
+    const item = (label: string, value: number, ref: number): HTMLElement => {
+      const s = el("span", `ohlc-item ${value >= ref ? "up" : "down"}`);
+      s.append(el("i", "ohlc-label", label), el("b", "", ohlcFmt.format(value)));
+      return s;
+    };
+    const chgEl = el("span", `ohlc-item ${chg >= 0 ? "up" : "down"}`);
+    chgEl.append(el("i", "ohlc-label", t(lang, "pctChange")), el("b", "", `${pct > 0 ? "+" : ""}${pct.toFixed(2)}%`));
+    const row = el("span", "ohlc-row");
+    row.append(
+      item(t(lang, "ohlcOpen"), Number(c.open), prev),
+      item(t(lang, "ohlcHigh"), Number(c.high), prev),
+      item(t(lang, "ohlcLow"), Number(c.low), prev),
+      item(t(lang, "ohlcClose"), Number(c.close), prev),
+      chgEl,
+    );
+    ohlcEl.replaceChildren(row);
+    ohlcEl.hidden = false;
+  };
+
+  /* ── 底部指标条 ─────────────────────────────────────────────────────────────
+   * 东财 style: 指标 | 恢复默认 | one toggle per indicator | 支撑压力 | 更多.
+   * A click flips the indicator for this pane and repaints; 更多 opens the
+   * parameter dialog for the pane (it becomes the active pane first). */
+  const IND_BAR: Array<[keyof IndicatorConfig, string]> = [
+    ["volume", "volume"], ["ma", "ma"], ["boll", "boll"], ["expma", "expma"], ["sar", "sar"],
+    ["macd", "macd"], ["kdj", "kdj"], ["rsi", "rsi"], ["bias", "bias"], ["cci", "cci"],
+    ["dmi", "dmi"], ["obv", "obv"], ["wr", "wr"], ["psy", "psy"],
+  ];
+  const refreshIndBar = (): void => {
+    indbar.replaceChildren();
+    indbar.append(el("span", "indbar-tag", t(lang, "indicators")));
+    const reset = el("button", "ind-btn ind-reset", t(lang, "restoreDefault"));
+    reset.type = "button";
+    reset.onclick = () => {
+      pane.state.indicators = defaultIndicators();
+      pane.applyIndicators();
+      scheduleSave();
+    };
+    indbar.append(reset, el("span", "indbar-sep"));
+    for (const [key, nameKey] of IND_BAR) {
+      const on = (pane.state.indicators[key] as { enabled?: boolean }).enabled === true;
+      const b = el("button", `ind-btn${on ? " active" : ""}`, t(lang, nameKey));
+      b.type = "button";
+      b.onclick = () => {
+        const group = pane.state.indicators[key] as { enabled?: boolean };
+        group.enabled = !group.enabled;
+        pane.applyIndicators();
+        scheduleSave();
+      };
+      indbar.append(b);
+    }
+    indbar.append(el("span", "indbar-sep"));
+    const srBtn = el("button", `ind-btn${pane.state.srOn ? " active" : ""}`, t(lang, "supportResistance"));
+    srBtn.type = "button";
+    srBtn.onclick = async () => {
+      pane.state.srOn = !pane.state.srOn;
+      await pane.loadSrBasis();
+      pane.applySR();
+      refreshIndBar();
+      scheduleSave();
+    };
+    const more = el("button", "ind-btn", t(lang, "indMore"));
+    more.type = "button";
+    more.onclick = () => { setActivePane(pane); openIndicatorDialog?.(); };
+    indbar.append(srBtn, more);
+  };
 
   const pane = {
     id: initial?.id ?? `pane-${Date.now().toString(36)}-${panes.length}`,
     root, chartWrap, chart, series, dm, gapOverlay, indicatorLayer, srLayer, priceTags, state, drawingsBySymbol,
     candles: [] as Candle[], srBasis: [] as Candle[], srGrain: "day" as PivotGrain,
-    symbolSelect, periodSelect, customWrap, customNum, customUnit, applyBtn, chartNameEl, chartStar, legendEl, selbar, editor,
+    symbolSelect, periodBar, customWrap, customNum, customUnit, applyBtn, chartNameEl, chartStar,
+    ohlcEl, indbar, legendEl, selbar, editor,
   } as unknown as Pane;
 
   let loadSeq = 0;
@@ -1543,6 +1690,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
       chart.timeScale().setVisibleLogicalRange({ from, to: candles.length + 12 });
       pane.applyGaps();
       pane.applyIndicators();
+      updateOhlc(undefined);
       // A 5-minute chart measures its pivots on a daily bar, so that bar has to
       // be fetched before the levels can be drawn.
       await pane.loadSrBasis();
@@ -1562,6 +1710,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
         chart.timeScale().setVisibleLogicalRange({ from, to: cached.length + 12 });
         pane.applyGaps();
         pane.applyIndicators();
+        updateOhlc(undefined);
         // The stale pane may still hold the previous symbol's basis bar.
         await pane.loadSrBasis();
         if (seq !== loadSeq) return;
@@ -1582,8 +1731,11 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     });
   };
   pane.applyGaps = () => gapOverlay.update(pane.candles, pane.state.gapCount, pane.state.gapsOn);
+  pane.applyOhlc = (time?: unknown) => updateOhlc(time);
+  pane.refreshIndBar = () => refreshIndBar();
   pane.applyIndicators = () => {
     indicatorLayer.update(pane.candles, pane.state.indicators, lang);
+    refreshIndBar();
   };
   /**
    * Fetches the daily candles and groups them into the grain the pivots are
@@ -1652,14 +1804,34 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     renderSearchResults();
   };
   symbolSelect.onchange = () => { setPaneSymbol(pane, symbolSelect.value); setActivePane(pane); renderWatchlist(); };
-  periodSelect.onchange = () => {
-    const period = periodSelect.value === "custom"
-      ? customPeriod(Number(customNum.value) || 5, customUnit.value as PeriodUnit)
-      : periodFromId(periodSelect.value);
-    setPanePeriod(pane, period);
-  };
   applyBtn.onclick = () => setPanePeriod(pane, customPeriod(Number(customNum.value) || 5, customUnit.value as PeriodUnit));
   closeBtn.onclick = () => destroyPane(pane);
+
+  // The selection toolbar floats over the chart; drag it anywhere by its frame
+  // (not its buttons) so it never covers the line being edited.
+  selbar.addEventListener("pointerdown", (e) => {
+    if ((e.target as HTMLElement).closest("button")) return;
+    e.preventDefault();
+    const box = chartWrap.getBoundingClientRect();
+    const rect = selbar.getBoundingClientRect();
+    const dx = e.clientX - rect.left;
+    const dy = e.clientY - rect.top;
+    selbar.style.transform = "none";
+    selbar.style.left = `${Math.max(4, rect.left - box.left)}px`;
+    selbar.style.top = `${Math.max(4, rect.top - box.top)}px`;
+    const move = (ev: PointerEvent): void => {
+      const x = Math.max(4, Math.min(ev.clientX - box.left - dx, box.width - rect.width - 4));
+      const y = Math.max(4, Math.min(ev.clientY - box.top - dy, box.height - rect.height - 4));
+      selbar.style.left = `${x}px`;
+      selbar.style.top = `${y}px`;
+    };
+    const up = (): void => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  });
 
   let pressed = false;
   window.addEventListener("pointerdown", () => { pressed = true; }, true);
@@ -1774,7 +1946,7 @@ function currentSettings(): WorkbenchSettings {
     keyboard: prefs.keyboard,
     gapsOn: $<HTMLInputElement>("gaps-on").checked,
     gapCount: Math.max(1, Math.min(3, Number($<HTMLInputElement>("gap-count").value) || 3)),
-    srOn: $<HTMLInputElement>("sr-on").checked,
+    srOn: panes[0]?.state.srOn ?? defaultSrOn,
     sidebarCollapsed,
   };
 }
@@ -1789,7 +1961,7 @@ function applySettings(settings: WorkbenchSettings | undefined): void {
   for (const p of panes) p.dm.setKeyboard(prefs.keyboard);
   $<HTMLInputElement>("gaps-on").checked = settings.gapsOn !== false;
   $<HTMLInputElement>("gap-count").value = String(Math.max(1, Math.min(3, settings.gapCount || 3)));
-  $<HTMLInputElement>("sr-on").checked = settings.srOn !== false;
+  defaultSrOn = settings.srOn !== false;
 }
 
 function buildSnapshot(): WorkspaceSnapshot {
@@ -1882,7 +2054,6 @@ function applyLanguage(): void {
   $("export").innerHTML = ICONS.download;
   $("import").innerHTML = ICONS.upload;
   $("new-pane").textContent = t(lang, "newPane");
-  $("indicator-btn").textContent = t(lang, "indicators");
   $("dav-test").textContent = t(lang, "webdavTest");
   $("dav-upload").textContent = t(lang, "save");
   $("dav-download").textContent = t(lang, "load");
@@ -1901,14 +2072,16 @@ function applyLanguage(): void {
   $("reset-workspace").textContent = t(lang, "resetWorkspace");
   $("workspace").dataset.empty = t(lang, "noPaneHint");
   $("side-toggle").textContent = sidebarCollapsed ? "›" : "«";
-  for (const id of ["new-pane", "export", "import", "settings-btn", "indicator-btn"]) {
+  for (const id of ["new-pane", "export", "import", "settings-btn"]) {
     const node = $(id);
     node.dataset.tip = node.title || node.textContent || "";
   }
   for (const p of panes) {
     p.dm.setFormatLabel(makeLabelFormatter(lang));
     p.applySR();
+    p.refreshIndBar();
     p.indicatorLayer.refreshLegendValues(undefined, lang);
+    p.applyOhlc(undefined);
   }
   $<HTMLInputElement>("symbol-search").placeholder = t(lang, "searchPlaceholder");
   refreshAllHeaders();
@@ -2249,7 +2422,9 @@ function wireIndicators(): void {
     return normalizeIndicators(next);
   };
 
-  $("indicator-btn").onclick = () => { render(activePane?.state.indicators ?? defaultIndicators()); dialog.showModal(); };
+  // The pane's bottom bar 更多 opens this dialog; the dialog always edits the
+  // active pane's parameters.
+  openIndicatorDialog = () => { render(activePane?.state.indicators ?? defaultIndicators()); dialog.showModal(); };
   $("ind-cancel").onclick = () => dialog.close();
   $("ind-reset").onclick = () => render(defaultIndicators());
   $("ind-apply").onclick = () => {
@@ -2361,18 +2536,39 @@ function wireShell(): void {
   /* ── 检测更新 ───────────────────────────────────────────────────────────────
    * The desktop release workflow publishes every build under a `desktop-vX.Y.Z`
    * tag, so the newest release tag IS the newest version. Manual check is a
-   * button; auto update (off by default) runs the same check once per launch. */
+   * button; auto update (off by default) runs the same check once per launch.
+   * The single-file portable exe and the NSIS installer take different paths:
+   * the installer keeps the release-page jump, the portable build links the
+   * matching portable asset directly (no digging through the asset list). */
   const RELEASES_URL = "https://api.github.com/repos/SteveKazer/KLineStudio/releases/latest";
-  type ReleaseInfo = { version: string; url: string };
+  type ReleaseInfo = { version: string; url: string; portableUrl?: string };
 
   async function fetchLatestDesktopRelease(): Promise<ReleaseInfo | null> {
     const res = await fetch(RELEASES_URL, { headers: { Accept: "application/vnd.github+json" } });
     if (res.status === 404) return null; // no release published yet
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const body = await res.json() as { tag_name?: unknown; html_url?: unknown };
+    const body = await res.json() as { tag_name?: unknown; html_url?: unknown; assets?: unknown };
     const match = /^desktop-v(\d[\w.]*)$/i.exec(String(body.tag_name ?? "").trim());
     if (!match) return null;
-    return { version: match[1], url: String(body.html_url ?? "https://github.com/SteveKazer/KLineStudio/releases") };
+    // The portable download is a direct asset link; x64 is what almost every
+    // user runs, so it wins when both architectures are attached.
+    let portableUrl: string | undefined;
+    for (const raw of Array.isArray(body.assets) ? body.assets : []) {
+      const asset = raw as { name?: unknown; browser_download_url?: unknown };
+      const name = String(asset.name ?? "");
+      const url = String(asset.browser_download_url ?? "");
+      if (!url || !/-portable\.exe$/i.test(name)) continue;
+      if (!portableUrl || /-x64-portable\.exe$/i.test(name)) portableUrl = url;
+    }
+    return { version: match[1], url: String(body.html_url ?? "https://github.com/SteveKazer/KLineStudio/releases"), portableUrl };
+  }
+
+  /** portable = single-file exe (no uninstaller beside it), installer = NSIS
+   *  setup. Only the desktop shell knows; a plain browser tab is "installer". */
+  let appKind: "installer" | "portable" = "installer";
+  {
+    const tauri = (window as unknown as { __TAURI__?: { core?: { invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> } } }).__TAURI__?.core;
+    if (tauri) void tauri.invoke<string>("kline_app_kind").then((kind) => { appKind = kind === "portable" ? "portable" : "installer"; }).catch(() => {});
   }
 
   function isNewerVersion(remote: string, current: string): boolean {
@@ -2405,15 +2601,18 @@ function wireShell(): void {
         if (notifyWhenCurrent) reportUpdate(true, t(lang, "updateLatest", { v: VERSION }));
         return;
       }
+      // 便携版：直接给同架构便携包的下载链接；安装版：保持原样跳转发布页。
+      const isPortable = appKind === "portable" && !!release.portableUrl;
       const link = document.createElement("a");
-      link.href = release.url;
+      link.href = isPortable ? release.portableUrl! : release.url;
       link.target = "_blank";
       link.rel = "noopener";
-      link.textContent = t(lang, "updateFound", { v: release.version });
+      link.textContent = t(lang, isPortable ? "updateFoundPortable" : "updateFound", { v: release.version });
+      openExternal(link);
       updateStatus.hidden = false;
       updateStatus.className = "dav-status ok";
       updateStatus.replaceChildren(link);
-      flash(t(lang, "updateFound", { v: release.version }));
+      flash(t(lang, isPortable ? "updateFoundPortable" : "updateFound", { v: release.version }));
     } catch (err) {
       reportUpdate(false, t(lang, "updateFailed", { msg: (err as Error).message }));
     }
@@ -2541,19 +2740,6 @@ function wireShell(): void {
   };
   gapsToggle.onchange = applyGaps;
   gapCountInput.onchange = applyGaps;
-
-  const srToggle = $<HTMLInputElement>("sr-on");
-  const applySR = async () => {
-    // Seven fixed pivot lines from one bar; which bar that is follows the chart
-    // period, so there is nothing else to configure.
-    for (const p of panes) {
-      p.state.srOn = srToggle.checked;
-      await p.loadSrBasis();
-      p.applySR();
-    }
-    scheduleSave();
-  };
-  srToggle.onchange = () => void applySR();
 
   const invertBtn = $("invert");
   invertBtn.onclick = () => {

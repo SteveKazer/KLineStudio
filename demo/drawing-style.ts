@@ -52,13 +52,20 @@ export function effectiveStyle(d: Drawing): EffectiveStyle {
 /** Apply a style patch to selected drawings in place. Level-based tools
  * (channels, fib, pitchfork, ...) paint each line with its own `LevelDef`,
  * which shadows the top-level colour/width/style — sync those too, otherwise
- * the user's edit would appear to do nothing. */
+ * the user's edit would appear to do nothing.
+ *
+ * Changing the line colour also recolours the channel fill unless the same
+ * patch explicitly sets a fill colour: the fill defaults to the stroke, so
+ * switching 线颜色 must carry the band along instead of leaving a stale fill. */
 export function applyStyleToDrawings(dm: DrawingManager, ids: readonly string[], patch: StylePatch): number {
   let changed = 0;
   for (const id of ids) {
     const d = dm.get(id);
     if (!d || d.locked) continue;
     const style: DrawingStyle = { ...d.style, ...patch } as DrawingStyle;
+    if (patch.color !== undefined && patch.backgroundColor === undefined) {
+      style.backgroundColor = patch.color;
+    }
     if (style.levels) {
       // Hidden levels keep their factory colour so re-enabling them does not
       // silently lose the tool's per-level meaning.

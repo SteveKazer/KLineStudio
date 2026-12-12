@@ -4,6 +4,7 @@
  * text codes with leading zeros).
  */
 import { describe, expect, it } from "vitest";
+import type { Candle, UTCTimestamp } from "../demo/data";
 import { candlesToCsv, parseCandleFile, parseCandleGrid, parseCandleStamp } from "../demo/kline-io";
 import { matchWatchRows, parseWatchGrid, parseWatchTable, type WatchRow } from "../demo/watchlist-io";
 import type { SymbolInfo } from "../demo/symbols";
@@ -82,7 +83,8 @@ describe("parseCandleTable", () => {
 
 describe("candlesToCsv", () => {
   it("prints 时间,开,高,低,收,量 with BOM-safe Chinese header", () => {
-    const csv = candlesToCsv([{ time: Date.UTC(2021, 7, 23) / 1000, open: 10, high: 11, low: 9.5, close: 10.5, volume: 5 }]);
+    const bar: Candle = { time: (Date.UTC(2021, 7, 23) / 1000) as UTCTimestamp, open: 10, high: 11, low: 9.5, close: 10.5, volume: 5 };
+    const csv = candlesToCsv([bar]);
     expect(csv.split("\r\n")[0]).toBe("时间,开,高,低,收,量");
     expect(csv).toContain("2021-08-23,10,11,9.5,10.5,5");
   });

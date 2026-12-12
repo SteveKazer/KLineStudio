@@ -38,19 +38,96 @@ fn kline_is_maximized(window: WebviewWindow) -> bool {
 /// check can offer the right download. Detection is filesystem-only: the NSIS
 /// install always drops `uninstall.exe` next to the app, and the portable exe
 /// lives wherever the user put it — no registry reads, no extra crates.
+fn app_is_portable() -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("uninstall.exe").is_file()))
+        .map(|installed| !installed)
+        .unwrap_or(true)
+}
+
 #[tauri::command]
 fn kline_app_kind() -> &'static str {
-    if !cfg!(windows) {
-        return "installer";
+    if app_is_portable() { "portable" } else { "installer" }
+}
+
+/// The folder that holds every scrap of local data (webview storage:
+/// localStorage workspaces, drawings, K线库, plus whatever else follows).
+///
+///  - portable: `<exe目录>\data` — the user asked for the config to travel
+///    with the exe, so a USB-stick install keeps everything in one place;
+///  - installer: the WebView2 default (`%LOCALAPPDATA%\com.klinestudio.app`),
+///    unchanged, so an update never loses the existing workspace.
+///
+/// The portable folder is selected with the documented `WEBVIEW2_USER_DATA_FOLDER`
+/// environment variable; on first run the old default folder is copied over so
+/// an upgrade from a previous portable build keeps its data.
+fn portable_data_dir() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?.join("data");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+/// Old default WebView2 user-data folder (`%LOCALAPPDATA%\<identifier>`).
+fn legacy_data_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .map(|base| base.join("com.klinestudio.app"))
+}
+
+/// Copy a directory tree file by file (webview storage is a pile of small
+/// files; no symlinks to worry about). Existing target files are overwritten.
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let target = to.join(entry.file_name());
+        if kind.is_dir() {
+            std::fs::create_dir_all(&target)?;
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            let _ = std::fs::copy(entry.path(), &target);
+        }
     }
-    match std::env::current_exe() {
-        Ok(exe) => exe
-            .parent()
-            .map(|dir| dir.join("uninstall.exe").is_file())
-            .map(|installed| if installed { "installer" } else { "portable" })
-            .unwrap_or("portable"),
-        Err(_) => "portable",
+    Ok(())
+}
+
+/// The path shown in 设置 → 数据, so the user can find (or back up) the data.
+#[tauri::command]
+fn kline_data_dir() -> String {
+    if app_is_portable() {
+        return portable_data_dir()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "data (next to the exe)".to_string());
     }
+    legacy_data_dir()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "default app-data folder".to_string())
+}
+
+/// Select the data folder before any webview exists. Windows-only: macOS and
+/// Linux builds are always "installer" today.
+fn apply_data_dir() {
+    if !app_is_portable() {
+        return;
+    }
+    let Some(target) = portable_data_dir() else { return };
+    // One-time migration: a previous portable build kept its storage in the
+    // default location; carry it along so an upgrade looks seamless.
+    let webview_dir = target.join("EBWebView");
+    if !webview_dir.exists() {
+        if let Some(old) = legacy_data_dir().map(|p| p.join("EBWebView")) {
+            if old.is_dir() {
+                let _ = std::fs::create_dir_all(&webview_dir);
+                let _ = copy_tree(&old, &webview_dir);
+            }
+        }
+    }
+    std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &target);
 }
 
 /// One HTTP answer, in the shape the page's transport already understands.
@@ -186,6 +263,9 @@ mod tests {
 /// Boot the desktop shell. `src/main.rs` is a three-line wrapper so macOS,
 /// Windows and Linux share exactly one entry point.
 pub fn run() {
+    // Must happen before the webview environment is created: WebView2 reads
+    // WEBVIEW2_USER_DATA_FOLDER once per process.
+    apply_data_dir();
     let mut builder = tauri::Builder::default();
 
     // A second launch must not spawn a window: it would fight over the config
@@ -205,6 +285,7 @@ pub fn run() {
             kline_window,
             kline_is_maximized,
             kline_app_kind,
+            kline_data_dir,
             kline_http_get,
             kline_http_request
         ])

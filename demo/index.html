@@ -42,6 +42,7 @@
       <div class="side-head">
         <span data-i18n="watchlist"></span>
         <span class="side-head-actions">
+          <button id="import-watchlist" class="side-icon" data-i18n-title="importWatchlist">⇩</button>
           <button id="add-group" class="side-icon" data-i18n-title="newGroup">＋</button>
           <button id="side-toggle" data-i18n-title="collapseSidebar">«</button>
         </span>
@@ -157,6 +158,14 @@
           <p class="dialog-note" id="data-akshare-hint" data-i18n="akshareHint" hidden></p>
           <p class="dialog-note" id="data-bridge-hint" hidden></p>
           <p id="data-test-status" class="dav-status" hidden></p>
+          <label class="setting-row"><span data-i18n="dataStoragePath"></span><span id="data-dir" class="path-label"></span></label>
+          <p class="dialog-note setting-note" data-i18n="klineIoHint"></p>
+          <div class="dialog-actions">
+            <button id="kline-import" class="btn" type="button" data-i18n="klineImport"></button>
+            <button id="kline-export" class="btn" type="button" data-i18n="klineExport"></button>
+          </div>
+          <input type="file" id="klineFile" accept=".csv,.txt,.xlsx,.json" hidden />
+          <input type="file" id="watchFile" accept=".xlsx,.xls,.csv,.txt" hidden />
           <div class="dialog-actions">
             <button id="data-test" class="btn" type="button" data-i18n="akshareTest"></button>
             <button id="data-apply" class="btn primary" type="button"></button>

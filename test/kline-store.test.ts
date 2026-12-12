@@ -8,7 +8,7 @@ import type { Candle } from "../demo/data";
 import { customPeriod, periodFromId } from "../demo/data";
 import { klineStoreKey, loadKline, mergeCandles, saveKline } from "../demo/kline-store";
 
-const bar = (time: number, close = 10): Candle => ({ time, open: close, high: close, low: close, close });
+const bar = (time: number, close = 10): Candle => ({ time: time as Candle["time"], open: close, high: close, low: close, close });
 
 /** Ascending fake daily bars starting at 2000-01-01. */
 const day = 86400;

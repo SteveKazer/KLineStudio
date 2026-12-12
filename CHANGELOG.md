@@ -5,6 +5,39 @@
 > Entries cover this fork only; the upstream history lives in the original
 > repository. **Bilingual zh/en from 1.1.4 on.**
 
+## 1.1.6
+
+### Added
+
+- **K 线文件导入/导出。** 设置 → 数据新增导入与导出：CSV/TSV/xlsx/JSON，列头按
+  日期/开/高/低/收/量（或英文）名称匹配，否则按东财顺序解析；导入行与本地 K 线库
+  合并（新数据覆盖重叠时间戳），当前品种的全部历史（含导入）一键导出 CSV。
+  数据源再怎么缩短都无所谓——导入一次就永久留在本地。
+  **K-line file import/export** in 设置 → 数据. CSV/TSV/xlsx/JSON merge into the
+  local store (fetched bars never overwrite older local-only bars), and the
+  current symbol's full history exports to CSV in one click.
+- **自选导入。** 侧栏头部新增 ⇩ 按钮：东财客户端导出的 xlsx/csv（有 代码 或
+  名称 列即可）自动匹配——代码优先（沪/深/港规则直解），名称兜底走搜索，
+  结果进一个以文件名命名的新分组，未识别的行在状态栏汇报。
+  **Watchlist import** from an east-money exported xlsx/csv via the sidebar
+  ⇩ button: codes first (SH/SZ/HK rules), names via search fallback; matches
+  land in a new group named after the file.
+- **设置里显示数据存储路径。** 便携版数据随 exe 走（`exe目录\data`，首次运行
+  自动迁移旧数据），安装版显示实际目录。**The data folder is shown in
+  Settings → 数据**; the portable build now keeps its data next to the exe
+  (one-time migration from the old location on first run).
+
+### Fixed
+
+- **自选价格列固定两位小数并右对齐。** **Watchlist prices keep two decimals,
+  right-aligned as a column.**
+- **自选悬浮提示显示品种全称。** "打开 1.000888 的 K 线" → "打开 上证指数
+  (000001) 的 K 线"。**Row tooltips print 名称 (代码)** instead of the raw
+  secid.
+- **单窗口不再显示蓝色描边。** 蓝框只用于多窗口时区分当前窗格。
+  **The accent border only shows with two or more panes** — its job is to
+  distinguish the active pane, pointless with a single one.
+
 ## 1.1.5
 
 ### Fixed

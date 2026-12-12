@@ -55,6 +55,8 @@ import {
   type PaneSnapshot, type WebDavConfig, type WorkbenchSettings, type WorkspaceSnapshot,
 } from "./storage";
 import { klineStoreKey, loadKline, mergeCandles, saveKline } from "./kline-store";
+import { candlesToCsv, parseCandleFile, parseCandleGrid } from "./kline-io";
+import { matchWatchRows, parseWatchGrid, parseWatchTable, type WatchRow } from "./watchlist-io";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: string): HTMLElementTagNameMap[K] => {
@@ -1057,7 +1059,7 @@ function quoteText(q: Quote): string {
 
 function makeWatchRow(group: WatchGroup, symbol: string): HTMLElement {
   const row = el("div", `watch-symbol${activePane?.state.symbol === symbol ? " active" : ""}`);
-  row.title = t(lang, "openChart", { symbol });
+  row.title = t(lang, "openChart", { symbol: symbolLabel(symbol) });
   row.append(el("span", "code", displayCode(symbol)), el("span", "sname", symbolName(symbol, lang)));
   ensureName(symbol);
   const quoteBox = el("span", "quote");
@@ -1268,7 +1270,7 @@ function closeGroupPicker(): void {
 function makeSearchRow(info: SymbolInfo): HTMLElement {
   const row = el("div", "search-row");
   row.append(el("span", "scode", displayCode(info.code)), el("span", "sname", symbolName(info.code, lang)), el("span", "scat", categoryName(info.code)));
-  row.title = t(lang, "openChart", { symbol: displayCode(info.code) });
+  row.title = t(lang, "openChart", { symbol: symbolLabel(info.code) });
   row.append(makeStarButton(info.code, "search-btn"));
   row.onclick = () => {
     closeGroupPicker();
@@ -2525,6 +2527,98 @@ function syncDataSourceFields(): void {
   $("data-test-status").hidden = true;
 }
 
+/** K线文件导入导出（设置 → 数据）。导入的行与本地 K 线库合并：新数据覆盖
+ *  重叠时间戳，本地独有老数据保留——无论数据源当次回答多短，图不再变短。 */
+function wireKlineIo(): void {
+  const tauri = (window as unknown as { __TAURI__?: { core?: { invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> } } }).__TAURI__?.core;
+  const dirEl = $("data-dir");
+  dirEl.textContent = tauri ? "…" : t(lang, "dataDirBrowser");
+  if (tauri) {
+    void tauri.invoke<string>("kline_data_dir").then((p) => { dirEl.textContent = p; }).catch(() => {});
+    dirEl.title = t(lang, "dataStoragePath");
+  }
+
+  $("kline-import").onclick = () => $<HTMLInputElement>("klineFile").click();
+  $<HTMLInputElement>("klineFile").onchange = async () => {
+    const input = $<HTMLInputElement>("klineFile");
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    const pane = activePane;
+    if (!pane) { flash(t(lang, "klineNeedPane")); return; }
+    try {
+      let parsed;
+      if (/\.xlsx$/i.test(file.name)) {
+        const XLSX = await import("xlsx");
+        const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: "array" });
+        const grid = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: "" }) as unknown[][];
+        parsed = parseCandleGrid(grid);
+      } else {
+        parsed = parseCandleFile(await file.text());
+      }
+      if (!parsed.candles.length) { flash(t(lang, "klineImportNone")); return; }
+      saveKline(pane.state.symbol, pane.state.period, pane.state.adjust, parsed.candles);
+      void pane.applyData();
+      flash(t(lang, "klineImported", { n: parsed.candles.length, skip: parsed.skipped }));
+    } catch (err) {
+      flash(t(lang, "klineImportFail", { msg: friendlyDataError(err) }));
+    }
+  };
+
+  $("kline-export").onclick = () => {
+    const pane = activePane;
+    if (!pane) return;
+    // Export the union: stored full history + whatever this pane holds.
+    const full = mergeCandles(loadKline(pane.state.symbol, pane.state.period, pane.state.adjust), pane.candles);
+    if (!full.length) { flash(t(lang, "klineImportNone")); return; }
+    const intraday = pane.state.period.unit === "m" || pane.state.period.unit === "h";
+    const url = URL.createObjectURL(new Blob(["\ufeff" + candlesToCsv(full, intraday)], { type: "text/csv;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `kline_${displayCode(pane.state.symbol)}_${pane.state.period.id}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    flash(t(lang, "klineExported", { n: full.length }));
+  };
+}
+
+/** 自选导入（侧栏 ⇩）：东财客户端导出的 xlsx/csv（有 代码 或 名称 列即可），
+ *  代码优先、名称兜底匹配，识别结果进一个以文件名命名的新分组。 */
+function wireWatchImport(): void {
+  $("import-watchlist").onclick = () => $<HTMLInputElement>("watchFile").click();
+  $<HTMLInputElement>("watchFile").onchange = async () => {
+    const input = $<HTMLInputElement>("watchFile");
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    flash(t(lang, "watchImporting"));
+    try {
+      let rows: WatchRow[] = [];
+      if (/\.xlsx?$/i.test(file.name)) {
+        const XLSX = await import("xlsx");
+        const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: "array" });
+        const grid = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: "" }) as unknown[][];
+        rows = parseWatchGrid(grid);
+      } else {
+        rows = parseWatchTable(await file.text());
+      }
+      const matches = await matchWatchRows(rows);
+      const hits = matches.filter((m) => m.symbol);
+      if (!hits.length) { flash(t(lang, "watchImportNone")); return; }
+      const base = (file.name.replace(/\.[^.]+$/, "").trim() || t(lang, "importedGroup")).slice(0, 20);
+      const group = addGroup(watchlist, base);
+      for (const m of hits) if (m.symbol) addToGroup(watchlist, group.id, m.symbol.code);
+      saveWatchlist(watchlist);
+      renderWatchlist();
+      refreshQuotes();
+      scheduleSave();
+      flash(t(lang, "watchImported", { n: hits.length, skip: matches.length - hits.length }));
+    } catch (err) {
+      flash(t(lang, "klineImportFail", { msg: friendlyDataError(err) }));
+    }
+  };
+}
+
 function wireDataSource(): void {
   const input = $<HTMLInputElement>("data-url");
   const select = $<HTMLSelectElement>("data-provider");
@@ -2910,6 +3004,8 @@ function wireShell(): void {
   wireIndicators();
   wireStyle();
   wireDataSource();
+  wireKlineIo();
+  wireWatchImport();
 }
 
 function railHover(): void {

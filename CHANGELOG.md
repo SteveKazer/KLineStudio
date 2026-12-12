@@ -5,6 +5,38 @@
 > Entries cover this fork only; the upstream history lives in the original
 > repository. **Bilingual zh/en from 1.1.4 on.**
 
+## 1.1.5
+
+### Fixed
+
+- **K 线数据不再丢失。** 根因有三：数据源统一截断到最后 2000 根；东财 CDN
+  被重置时静默切到腾讯（日K只有 640 根，约两年半）；本地兜底缓存只留 400 根。
+  现在日K及以上周期保留数据源返回的全部历史，并新增持久化 K 线库
+  （`lwcd.klines.v1`，按 品种/周期/复权 单独保存）：每次成功加载都与本地
+  合并（新数据覆盖重叠时间戳，本地独有老数据保留）——腾讯短表或断网都不再
+  让图变短、画线作废。**K-line history no longer shrinks.** Sources used to
+  be capped at 2000 bars, the Tencent fallback carries only 640 daily bars,
+  and the offline cache kept 400. Daily-and-above now keeps the full history,
+  merged into a persistent per-symbol store (`lwcd.klines.v1`, keyed by
+  symbol/period/adjust): fetched bars overwrite overlapping stamps, local-only
+  older bars survive, so a short answer or a dead CDN can never truncate the
+  chart again.
+- **指标设置对话框右上角补了关闭 ✕。** **The indicator settings dialog has
+  a close ✕ in its top-right corner.**
+
+### Changed
+
+- **均线参数双列布局。** 左列 MA1–4、右列 MA5–8，对话框不再被竖排八行拉长。
+  **MA parameters flow in two columns** (MA1–4 left, MA5–8 right).
+- **周期条移入窗格头部。** 摆在品种切换右侧，年线后新增"自定义"按钮展开
+  自定义输入行。**The period strip sits inside the pane header**, right of
+  the symbol switcher, with a 自定义/Custom toggle revealing the custom
+  input row after 年线.
+- **品种切换显示名称 (代码)，并带搜索框。** 下拉换成按钮 + 可搜索列表，
+  多品种时在顶部输入名称或代码即时过滤。**The symbol switcher prints
+  "名称 (代码)" and gained a searchable dropdown** — type a name or code to
+  filter when the list grows.
+
 ## 1.1.4
 
 ### Fixed

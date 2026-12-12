@@ -231,9 +231,11 @@ body.group-drag-active, body.group-drag-active * { cursor: grabbing !important; 
 #workspace { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 4px; padding: 4px; overflow: auto; background: var(--sunken); }
 .pane { min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); overflow: hidden; }
 .pane.active { border-color: var(--accent); }
-.pane-header { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 6px; border-bottom: 1px solid var(--line); flex: none; }
+.pane-header { position: relative; display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 6px; border-bottom: 1px solid var(--line); flex: none; }
 .pane-header select, .pane-header input { height: 24px; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--menu); color: var(--text); }
-.pane-header .symbol-select { font-weight: 600; max-width: 150px; }
+/* Symbol switcher: a button + searchable dropdown, 东财 style "名称 (代码)". */
+.pane-header .symbol-select { height: 24px; padding: 0 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--menu); color: var(--text); font-weight: 600; max-width: 190px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; flex: none; }
+.pane-header .symbol-select:hover { background: var(--hover); }
 .pane-header .pane-meta { display: flex; align-items: center; gap: 4px; margin-left: auto; min-width: 0; }
 .pane-header .chart-name { max-width: 240px; padding: 0 4px; border: 0; background: none; color: var(--text); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pane-header .chart-star { width: 24px; height: 24px; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer; }
@@ -241,16 +243,27 @@ body.group-drag-active, body.group-drag-active * { cursor: grabbing !important; 
 .pane-header .chart-star.on { color: #f5c542; }
 .pane-header .close-pane { width: 24px; height: 24px; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; flex: none; }
 .pane-header .close-pane:hover { background: var(--hover); color: var(--text); }
-/* Period strip: one button per preset, horizontal (东财 style), with the
- * custom input row only visible when the pane is on a custom period. */
-.periodbar { display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 6px; border-bottom: 1px solid var(--line); overflow-x: auto; flex: none; }
-.periodbar .pbtn { height: 22px; padding: 0 8px; border: 0; border-radius: 4px; background: none; color: var(--text); cursor: pointer; font-size: 12px; white-space: nowrap; flex: none; }
+/* Period strip now lives inside the pane header, right of the symbol
+ * switcher; the custom input row shows behind the 自定义 toggle. */
+.periodbar { display: flex; align-items: center; gap: 2px; height: 26px; padding: 0 2px; overflow-x: auto; flex: 1 1 auto; min-width: 0; }
+.periodbar .pbtn { height: 22px; padding: 0 7px; border: 0; border-radius: 4px; background: none; color: var(--text); cursor: pointer; font-size: 12px; white-space: nowrap; flex: none; }
 .periodbar .pbtn:hover { background: var(--hover); }
 .periodbar .pbtn.active { color: var(--accent); background: rgba(41, 98, 255, .12); font-weight: 600; }
 .periodbar .custom-period { display: none; align-items: center; gap: 4px; margin-left: 6px; }
 .periodbar .custom-period.show { display: inline-flex; }
 .periodbar .custom-period input, .periodbar .custom-period select { height: 22px; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--menu); color: var(--text); }
 .periodbar .custom-period input { width: 44px; }
+/* Searchable symbol dropdown, anchored to the pane header. */
+.symbol-picker { position: absolute; z-index: 40; top: calc(100% + 2px); left: 6px; width: 240px; padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--menu); box-shadow: 0 8px 24px var(--shadow); }
+.symbol-picker-search { width: 100%; box-sizing: border-box; height: 26px; margin-bottom: 6px; padding: 0 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--text); font-size: 12px; }
+.symbol-picker-list { max-height: 260px; overflow-y: auto; }
+.symbol-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 8px; border: 0; border-radius: 4px; background: none; color: var(--text); font-size: 12px; cursor: pointer; text-align: left; }
+.symbol-item:hover { background: var(--hover); }
+.symbol-item.active { color: var(--accent); background: rgba(41, 98, 255, .12); font-weight: 600; }
+.symbol-item .code { font-weight: 600; flex: none; }
+.symbol-item .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.symbol-item.active .name { color: var(--accent); }
+.symbol-empty { padding: 8px; color: var(--muted); font-size: 12px; text-align: center; }
 .pane-chart { flex: 1; min-height: 0; position: relative; }
 .chart { position: absolute; inset: 0; z-index: 1; }
 /* Above the chart canvases (which sit on their own z-index), below the legend
@@ -408,6 +421,8 @@ kbd { font: 11px var(--font); padding: 0 4px; border: 1px solid var(--line); bor
 .ind-row .ind-param { color: var(--muted); min-width: 34px; }
 .ind-row.ma-row { padding-left: 12px; }
 .ind-row.ma-row .ind-name { width: 54px; color: var(--muted); }
+/* MA 参数双列：左列 MA1-4，右列 MA5-8，省一半纵向空间。 */
+.ma-grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(4, auto); grid-template-columns: 1fr 1fr; column-gap: 18px; margin-bottom: 6px; }
 .data-row input { flex: 1; min-width: 0; }
 .data-row span { width: 76px; color: var(--text); opacity: .85; }
 /* Dropdowns render their own popup; without an explicit colour WebView2 keeps

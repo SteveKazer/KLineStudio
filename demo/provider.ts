@@ -106,6 +106,20 @@ export function eastmoneyAvailable(now = Date.now()): boolean {
   return now >= eastmoneyDownUntil;
 }
 
+/**
+ * Bars kept from a source answer. Daily+ history is capped far above what any
+ * listing has produced (East Money itself serves at most 10000 bars), while
+ * intraday tables stay capped: the free feeds only carry recent sessions and
+ * a giant 1-minute table just wastes memory. The persistent full-history
+ * store (`kline-store.ts`) keeps the union over time, so a short answer never
+ * shrinks the chart.
+ */
+const MAX_BARS_DAILY = 20000;
+const MAX_BARS_INTRADAY = 2000;
+
+const capBars = (rows: RawCandle[], period: PeriodSpec): RawCandle[] =>
+  rows.slice(period.unit === "m" || period.unit === "h" ? -MAX_BARS_INTRADAY : -MAX_BARS_DAILY);
+
 export async function loadCandles(
   symbol: string,
   period: PeriodSpec,
@@ -141,7 +155,7 @@ export async function loadCandlesWithSource(
   if (provider === "akshare") {
     try {
       const rows = await fetchAkshareCandles(akshareBase, symbol, period, adjust);
-      return { candles: rows.slice(-2000).map(asCandle), source: "akshare" };
+      return { candles: capBars(rows, period).map(asCandle), source: "akshare" };
     } catch (err) {
       failures.push(`akshare: ${message(err)}`);
     }
@@ -163,7 +177,7 @@ export async function loadCandlesWithSource(
     try {
       const rows = await fetchEastmoneyCandles(secid, period, adjust);
       eastmoneyDownUntil = 0;
-      return { candles: rows.slice(-2000).map(asCandle), source: "eastmoney" };
+      return { candles: capBars(rows, period).map(asCandle), source: "eastmoney" };
     } catch (err) {
       eastmoneyDownUntil = Date.now() + EASTMONEY_REST_MS;
       failures.push(`eastmoney: ${message(err)}`);
@@ -174,7 +188,7 @@ export async function loadCandlesWithSource(
 
   try {
     const rows = await fetchTencentCandles(secid, period, adjust);
-    return { candles: rows.slice(-2000).map(asCandle), source: "tencent" };
+    return { candles: capBars(rows, period).map(asCandle), source: "tencent" };
   } catch (err) {
     failures.push(`tencent: ${message(err)}`);
   }

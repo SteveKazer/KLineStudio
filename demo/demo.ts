@@ -54,6 +54,7 @@ import {
   saveLocalWorkspace, saveWebDavConfig, webDavGet, webDavPut, webDavTest,
   type PaneSnapshot, type WebDavConfig, type WorkbenchSettings, type WorkspaceSnapshot,
 } from "./storage";
+import { klineStoreKey, loadKline, mergeCandles, saveKline } from "./kline-store";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: string): HTMLElementTagNameMap[K] => {
@@ -65,7 +66,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: 
 
 const PIVOT_DAY = periodFromId("1d");
 
-/** Pivot-grain candles already fetched, keyed like the candle cache. */
+/** Pivot-grain candles already fetched, keyed like the kline store. */
 const pivotBarCache = new Map<string, Candle[]>();
 
 type PaneState = {
@@ -96,9 +97,14 @@ type Pane = {
   /** Daily candles the pivot grain is grouped from, and the grain itself. */
   srBasis: Candle[];
   srGrain: PivotGrain;
-  symbolSelect: HTMLSelectElement;
+  /** The symbol switcher: a button + searchable dropdown panel (品种多了上方有搜索框). */
+  symbolSelect: HTMLButtonElement;
+  symbolPanel: HTMLElement;
+  symbolSearch: HTMLInputElement;
+  symbolList: HTMLElement;
   periodBar: HTMLElement;
   customWrap: HTMLElement;
+  customToggle: HTMLButtonElement;
   customNum: HTMLInputElement;
   customUnit: HTMLSelectElement;
   applyBtn: HTMLButtonElement;
@@ -315,34 +321,14 @@ function adjustName(mode: AdjustMode): string {
  * per symbol / period means a failed request shows the previous chart (with a
  * note in the status bar) instead of an empty pane or a raw "Failed to fetch". */
 
-const CANDLE_CACHE_KEY = "lwcd.candles";
-const CANDLE_CACHE_BARS = 400;
-
-function candleCacheKey(symbol: string, period: PeriodSpec, adjust: AdjustMode): string {
-  return `${symbol}|${period.id}|${adjust}`;
-}
-
-function readCandleCache(): Record<string, Candle[]> {
-  try {
-    const raw = localStorage.getItem(CANDLE_CACHE_KEY);
-    const parsed = raw ? JSON.parse(raw) as unknown : null;
-    return parsed && typeof parsed === "object" ? parsed as Record<string, Candle[]> : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeCandleCache(key: string, candles: Candle[]): void {
-  try {
-    const all = readCandleCache();
-    all[key] = candles.slice(-CANDLE_CACHE_BARS);
-    const keys = Object.keys(all);
-    for (const stale of keys.slice(0, Math.max(0, keys.length - 8))) delete all[stale];
-    localStorage.setItem(CANDLE_CACHE_KEY, JSON.stringify(all));
-  } catch {
-    // Quota or private mode: the cache is a nicety, never a requirement.
-  }
-}
+/**
+ * Full-history K-line persistence lives in `kline-store.ts` (K线单独保存 under
+ * `lwcd.klines.v1`, one entry per symbol/period/adjust). Every successful load
+ * is merged into the store: freshly fetched bars win on overlap, bars older
+ * than the fetch window survive, so a source answering with a short table
+ * (Tencent caps at 640 daily bars) or a dead CDN can no longer shrink the
+ * chart and orphan the drawings anchored to old times.
+ */
 
 /** A raw browser network failure is not something a user can act on. */
 function friendlyDataError(err: unknown): string {
@@ -635,17 +621,55 @@ function allSymbols(): string[] {
   return out;
 }
 
+/** Picker label: 东财 style "名称 (代码)"; a bare code when no name is known yet. */
+function symbolLabel(symbol: string): string {
+  const name = symbolName(symbol, lang);
+  const code = displayCode(symbol);
+  return name === code ? code : `${name} (${code})`;
+}
+
 function refreshSymbolOptions(pane: Pane): void {
-  const current = pane.symbolSelect.value;
-  // The full name lives in the pane header, so the picker only needs the code
-  // (no duplicated "000001 上证指数" next to "上证指数 (000001)").
-  pane.symbolSelect.replaceChildren(...allSymbols().map((s) => {
-    const o = el("option", "", displayCode(s));
-    o.value = s;
-    o.title = symbolName(s, lang);
-    return o;
+  pane.symbolSelect.textContent = symbolLabel(pane.state.symbol);
+  pane.symbolSelect.title = symbolLabel(pane.state.symbol);
+  if (!pane.symbolPanel.hidden) renderSymbolList(pane);
+}
+
+/** The dropdown rows: every known symbol, narrowed by the search box. */
+function renderSymbolList(pane: Pane): void {
+  const query = pane.symbolSearch.value.trim().toLowerCase();
+  const hits = allSymbols().filter((s) => {
+    if (!query) return true;
+    return displayCode(s).toLowerCase().includes(query) || symbolName(s, lang).toLowerCase().includes(query);
+  });
+  pane.symbolList.replaceChildren(...hits.map((s) => {
+    const row = el("button", `symbol-item${s === pane.state.symbol ? " active" : ""}`);
+    row.type = "button";
+    row.append(el("span", "code", displayCode(s)), el("span", "name", symbolName(s, lang)));
+    row.title = symbolLabel(s);
+    row.onclick = () => {
+      closeSymbolPanel(pane);
+      setActivePane(pane);
+      setPaneSymbol(pane, s);
+      renderWatchlist();
+    };
+    return row;
   }));
-  pane.symbolSelect.value = current || pane.state.symbol;
+  if (!hits.length) pane.symbolList.append(el("div", "symbol-empty", t(lang, "symbolNoMatch")));
+}
+
+function closeSymbolPanel(pane: Pane): void {
+  pane.symbolPanel.hidden = true;
+}
+
+function toggleSymbolPanel(pane: Pane): void {
+  const show = pane.symbolPanel.hidden;
+  for (const other of panes) closeSymbolPanel(other);
+  pane.symbolPanel.hidden = !show;
+  if (show) {
+    pane.symbolSearch.value = "";
+    renderSymbolList(pane);
+    pane.symbolSearch.focus();
+  }
 }
 
 /** The full symbol name and the favorite toggle live at the chart's top-right. */
@@ -665,8 +689,9 @@ function refreshChartMeta(pane: Pane): void {
 function refreshPaneHeader(pane: Pane, index = 1): void {
   pane.root.dataset.pane = String(index);
   refreshChartMeta(pane);
-  // One button per preset, active one highlighted; the custom input row only
-  // shows when the pane is on a custom period.
+  // The period strip sits in the pane header, right of the symbol switcher
+  // (东财 style: every preset is a click, no dropdown round trip). 自定义
+  // toggles the custom input row at the strip's end.
   pane.periodBar.replaceChildren(
     ...PRESET_PERIODS.map((p) => {
       const b = el("button", `pbtn${p.id === pane.state.period.id ? " active" : ""}`, periodLabel(lang, p));
@@ -675,10 +700,22 @@ function refreshPaneHeader(pane: Pane, index = 1): void {
       b.onclick = () => setPanePeriod(pane, periodFromId(p.id));
       return b;
     }),
+    pane.customToggle,
   );
+  pane.customToggle.textContent = t(lang, "customPeriodBtn");
+  pane.customToggle.title = t(lang, "customPeriodTitle");
+  pane.customToggle.classList.toggle("active", pane.customWrap.classList.contains("show"));
+  pane.customToggle.onclick = () => {
+    const show = !pane.customWrap.classList.contains("show");
+    pane.customWrap.classList.toggle("show", show);
+    pane.customToggle.classList.toggle("active", show);
+    if (show) pane.customNum.focus();
+  };
   pane.periodBar.append(pane.customWrap);
   const preset = PRESET_PERIODS.some((p) => p.id === pane.state.period.id);
-  pane.customWrap.classList.toggle("show", !preset);
+  // On a custom period the input row stays open; otherwise it only shows when
+  // the 自定义 toggle asked for it.
+  pane.customWrap.classList.toggle("show", !preset || pane.customWrap.classList.contains("show"));
   pane.customNum.value = String(pane.state.period.count);
   pane.customUnit.replaceChildren(...unitOptions(lang).map(([value, label]) => {
     const o = el("option", "", label);
@@ -909,7 +946,6 @@ function setPaneSymbol(pane: Pane, symbol: string): void {
   pane.state.symbol = symbol;
   loadDrawings(pane);
   refreshSymbolOptions(pane);
-  pane.symbolSelect.value = symbol;
   void pane.applyData();
   refreshPaneHeader(pane, panes.indexOf(pane) + 1);
   refreshCount();
@@ -1419,12 +1455,25 @@ function setPeriodSync(on: boolean): void {
 function createPane(initial?: Partial<PaneSnapshot>): Pane {
   const root = el("div", "pane");
   const header = el("div", "pane-header");
-  const symbolSelect = el("select", "symbol-select");
+  // Symbol switcher: a button that opens a searchable dropdown (品种多了
+  // 上方有搜索框) instead of a bare <select> without search.
+  const symbolSelect = el("button", "symbol-select") as HTMLButtonElement;
+  symbolSelect.type = "button";
   symbolSelect.title = t(lang, "symbol");
-  // Periods sit in their own horizontal strip under the header (东财 style:
-  // every preset is a click, no dropdown round trip). Custom periods stay at
-  // the right end of the same strip.
+  const symbolPanel = el("div", "symbol-picker");
+  symbolPanel.hidden = true;
+  const symbolSearch = el("input", "symbol-picker-search") as HTMLInputElement;
+  symbolSearch.type = "search";
+  symbolSearch.placeholder = t(lang, "symbolSearchPlaceholder");
+  symbolSearch.spellcheck = false;
+  symbolSearch.autocomplete = "off";
+  const symbolList = el("div", "symbol-picker-list");
+  symbolPanel.append(symbolSearch, symbolList);
+  // Periods sit in the header, right of the symbol switcher. Custom periods
+  // stay at the strip's end behind the 自定义 toggle.
   const periodBar = el("div", "periodbar");
+  const customToggle = el("button", "pbtn custom-toggle") as HTMLButtonElement;
+  customToggle.type = "button";
   const customWrap = el("label", "custom-period");
   customWrap.title = t(lang, "customPeriodTitle");
   const customNum = el("input");
@@ -1445,7 +1494,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   paneMeta.append(chartNameEl, chartStar);
   const closeBtn = el("button", "close-pane", "×");
   closeBtn.title = t(lang, "removePane");
-  header.append(symbolSelect, paneMeta, closeBtn);
+  header.append(symbolSelect, symbolPanel, periodBar, paneMeta, closeBtn);
 
   const chartWrap = el("div", "pane-chart");
   const chartEl = el("div", "chart");
@@ -1467,7 +1516,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
   // where the time axis area used to end; the chart's own axis sits above it.
   const indbar = el("div", "indbar");
   chartWrap.append(chartEl, gapLayer, srLayerEl, priceTagEl, ohlcEl, legendEl, selbar, editor);
-  root.append(header, periodBar, chartWrap, indbar);
+  root.append(header, chartWrap, indbar);
   $("workspace").append(root);
 
   const state: PaneState = {
@@ -1496,7 +1545,8 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
       drawingsBySymbol.set(`${key}|${state.period.id}`, drawings);
     }
   }
-  symbolSelect.value = state.symbol;
+  symbolSelect.textContent = symbolLabel(state.symbol);
+  symbolSelect.title = symbolLabel(state.symbol);
 
   /** 中国习惯的日期显示（轴 + 悬浮标签一致）：日线 2021年8月23日，
    *  盘中 2021年8月23日 09:31。The stamps are true instants (see `utcSeconds`
@@ -1662,7 +1712,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     id: initial?.id ?? `pane-${Date.now().toString(36)}-${panes.length}`,
     root, chartWrap, chart, series, dm, gapOverlay, indicatorLayer, srLayer, priceTags, state, drawingsBySymbol,
     candles: [] as Candle[], srBasis: [] as Candle[], srGrain: "day" as PivotGrain,
-    symbolSelect, periodBar, customWrap, customNum, customUnit, applyBtn, chartNameEl, chartStar,
+    symbolSelect, symbolPanel, symbolSearch, symbolList, periodBar, customWrap, customToggle, customNum, customUnit, applyBtn, chartNameEl, chartStar,
     ohlcEl, indbar, legendEl, selbar, editor,
   } as unknown as Pane;
 
@@ -1672,14 +1722,15 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     // A reload changes the coordinates under the toolbar; drop the selection
     // so it can only come back from a deliberate click on a line.
     if (dm.selection().length) dm.select([]);
-    const cacheKey = candleCacheKey(pane.state.symbol, pane.state.period, pane.state.adjust);
     try {
       const loaded = await loadCandlesWithSource(pane.state.symbol, pane.state.period, pane.state.adjust, dataSource);
       if (seq !== loadSeq) return;
-      const candles = loaded.candles;
+      // Merge with the persistent full history: fetched bars win on overlap,
+      // bars older than this fetch's window come back from the store.
+      const candles = mergeCandles(loadKline(pane.state.symbol, pane.state.period, pane.state.adjust), loaded.candles);
       pane.candles = candles;
       series.setData(candles);
-      writeCandleCache(cacheKey, candles);
+      saveKline(pane.state.symbol, pane.state.period, pane.state.adjust, candles);
       // East Money unreachable? Say so once instead of looking like magic.
       if (loaded.source === "tencent") flash(t(lang, "dataSourceTencent"));
       else if (dataSource.provider === "akshare" && loaded.source !== "akshare") {
@@ -1700,9 +1751,9 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     } catch (err) {
       if (seq !== loadSeq) return;
       // Offline / throttled: keep what is already drawn, or fall back to the
-      // last answer for this symbol so the pane is never blank.
+      // stored full history so the pane is never blank.
       const message = friendlyDataError(err);
-      const cached = readCandleCache()[cacheKey];
+      const cached = loadKline(pane.state.symbol, pane.state.period, pane.state.adjust);
       if (!pane.candles.length && cached?.length) {
         pane.candles = cached;
         series.setData(cached);
@@ -1755,11 +1806,11 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
       pane.srBasis = grainCandles(pane.candles, grain);
       return;
     }
-    const key = candleCacheKey(pane.state.symbol, PIVOT_DAY, pane.state.adjust);
-    const cached = pivotBarCache.get(key) ?? readCandleCache()[key];
-    // The local cache keeps 400 bars: enough for the day/week/month/quarter
-    // grains, not for a yearly pivot, whose two bars span ~500 sessions. Using
-    // a short series there would measure a year that never existed.
+    const key = klineStoreKey(pane.state.symbol, PIVOT_DAY, pane.state.adjust);
+    const cached = pivotBarCache.get(key) ?? loadKline(pane.state.symbol, PIVOT_DAY, pane.state.adjust);
+    // The persistent store keeps the full daily history once it has been
+    // downloaded: enough for every grain, including the yearly pivot whose
+    // two bars span ~500 sessions.
     if (cached?.length && coversGrain(cached, grain)) {
       pane.srBasis = grainCandles(cached, grain);
       return;
@@ -1767,6 +1818,7 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     try {
       const loaded = await loadCandlesWithSource(pane.state.symbol, PIVOT_DAY, pane.state.adjust, dataSource);
       pivotBarCache.set(key, loaded.candles);
+      saveKline(pane.state.symbol, PIVOT_DAY, pane.state.adjust, loaded.candles);
       pane.srBasis = grainCandles(loaded.candles, grain);
     } catch {
       // No basis bar, no honest pivot: an empty pane beats levels measured on
@@ -1803,7 +1855,17 @@ function createPane(initial?: Partial<PaneSnapshot>): Pane {
     refreshChartMeta(pane);
     renderSearchResults();
   };
-  symbolSelect.onchange = () => { setPaneSymbol(pane, symbolSelect.value); setActivePane(pane); renderWatchlist(); };
+  // Symbol picker: the button toggles the panel, the search box narrows the
+  // list live, Enter opens the first hit, Escape closes it.
+  symbolSelect.onclick = () => toggleSymbolPanel(pane);
+  symbolSearch.oninput = () => renderSymbolList(pane);
+  symbolSearch.onkeydown = (e) => {
+    if (e.key === "Escape") { e.stopPropagation(); closeSymbolPanel(pane); symbolSelect.focus(); }
+    if (e.key === "Enter") {
+      const first = pane.symbolList.querySelector<HTMLButtonElement>("button.symbol-item");
+      first?.click();
+    }
+  };
   applyBtn.onclick = () => setPanePeriod(pane, customPeriod(Number(customNum.value) || 5, customUnit.value as PeriodUnit));
   closeBtn.onclick = () => destroyPane(pane);
 
@@ -2375,6 +2437,9 @@ function wireIndicators(): void {
         }
         section.append(row);
         if (meta.special === "ma") {
+          // Two columns (左列 MA1-4，右列 MA5-8): eight stacked rows waste
+          // half the dialog; a column-flow grid keeps the numbering order.
+          const grid = el("div", "ma-grid");
           config.ma.lines.forEach((maLine, i) => {
             const r = el("div", "ind-row ma-row");
             const cb = el("input");
@@ -2392,8 +2457,9 @@ function wireIndicators(): void {
             period.dataset.maIndex = String(i);
             period.dataset.maField = "period";
             r.append(el("span", "ind-param", t(lang, "periodParam")), period);
-            section.append(r);
+            grid.append(r);
           });
+          section.append(grid);
         }
       }
       root.append(section);
@@ -2425,6 +2491,7 @@ function wireIndicators(): void {
   // The pane's bottom bar 更多 opens this dialog; the dialog always edits the
   // active pane's parameters.
   openIndicatorDialog = () => { render(activePane?.state.indicators ?? defaultIndicators()); dialog.showModal(); };
+  $("ind-close").onclick = () => dialog.close();
   $("ind-cancel").onclick = () => dialog.close();
   $("ind-reset").onclick = () => render(defaultIndicators());
   $("ind-apply").onclick = () => {
@@ -2821,6 +2888,10 @@ function wireShell(): void {
     lastPointer.y = e.clientY;
     const target = e.target as HTMLElement;
     if (!contextMenu.hidden && !contextMenu.contains(target)) hideContextMenu();
+    for (const pane of panes) {
+      if (pane.symbolPanel.hidden) continue;
+      if (!pane.symbolPanel.contains(target) && !pane.symbolSelect.contains(target)) closeSymbolPanel(pane);
+    }
     if (flyout.hidden) return;
     if (!flyout.contains(target) && !openBtn?.contains(target)) closeFlyout();
   });
@@ -2829,6 +2900,7 @@ function wireShell(): void {
     closeFlyout();
     hideContextMenu();
     closeGroupPicker();
+    for (const pane of panes) closeSymbolPanel(pane);
     searchOpen = false;
     $("search-results").hidden = true;
   });
